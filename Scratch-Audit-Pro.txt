@@ -1,0 +1,548 @@
+// ==UserScript==
+// @name         Scratch 作品审计台
+// @namespace    https://zytt-scratch-audit.local/
+// @version      1.0.0
+// @description  Scratch/CCW作品审计：变量、角色、MMO广播、云变量与CCW云数据。需当前页面已加载相应扩展。
+// @match        http://*/*
+// @match        https://*/*
+// @grant        unsafeWindow
+// @grant        GM_registerMenuCommand
+// @run-at       document-start
+// ==/UserScript==
+
+(() => {
+  'use strict';
+  const W = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+  const KEY = '__ZYTT_SCRATCH_AUDIT_V1__';
+  if (W[KEY]) { W[KEY].open(); return; }
+  const ac = new AbortController(), registry = [], locks = new Map(), backups = new Map(), changes = new Map();
+  let selectedVM = null, runtime = null, projectStage = null, disposed = false, busy = false;
+  let host = null, shadow = null, shown = false, minimized = false, activeTab = 'variables';
+  let targetRows = [], variableRows = [], targetSignature = '', variableSignature = '', costumeSignature = '';
+  let epoch = 0, verification = 0, broadcastPatch = null, pausePatch = null, bindTrap = null, readSelection = null;
+  let lastDiscovery = 0, lastMessage = '等待发现 Scratch 运行环境。';
+  const messages = [], broadcasts = [], pressedKeys = new Set(), audit = [];
+  let mmoBusy = false, lastMmoSend = 0, lastCloudDataWrite = 0, spriteBusy = false;
+  const knownHost = /(^|\.)(scratch\.mit\.edu|ccw\.site|cocrea\.world|turbowarp\.org|turbowarp\.cn|penguinmod\.com|aerfaying\.com|gitblock\.cn|xiaomawang\.com|scratch-cn\.cn|40code\.com|codelab\.club|codingclip\.com|codinghou\.cn|hetao101\.com|matinslab\.com)$/.test(location.hostname);
+  const $ = selector => shadow?.querySelector(selector);
+  const on = (el, event, fn) => el.addEventListener(event, fn, { signal: ac.signal });
+  const mapLike = v => v && typeof v.get === 'function' && typeof v.entries === 'function';
+  const entries = target => mapLike(target?.variables) ? [...target.variables.entries()] : Object.entries(target?.variables || {});
+  const getVar = (target, id) => mapLike(target?.variables) ? target.variables.get(id) : target?.variables?.[id];
+  const getName = target => target?.isStage ? '舞台' : target?.getName?.() || target?.sprite?.name || '角色';
+  const getStage = rt => rt?.getTargetForStage?.() || rt?.targets?.find(t => t.isStage) || null;
+  function isVM(v) {
+    try { return v && typeof v === 'object' && Array.isArray(v.runtime?.targets) &&
+      (typeof v.runtime.getTargetForStage === 'function' || typeof v.runtime._step === 'function') &&
+      (typeof v.greenFlag === 'function' || typeof v.stopAll === 'function' || 'editingTarget' in v); }
+    catch { return false; }
+  }
+  function announce(message) {
+    lastMessage = String(message); messages.unshift(lastMessage); messages.splice(12);
+    if ($('main')) { $('#message').textContent = lastMessage; $('#log').textContent = messages.join('\n'); }
+  }
+  function record(kind, detail, result) {
+    audit.unshift({time:new Date().toLocaleString(), kind, detail:String(detail).slice(0,300), result:String(result).slice(0,400)});
+    audit.splice(300);
+    renderAudit();
+  }
+  function renderAudit() {
+    if (!host) return;
+    $('#auditLog').textContent = audit.length ? audit.map(x=>`[${x.time}] ${x.kind} · ${x.detail}\n${x.result}`).join('\n\n') : '暂无操作记录。';
+  }
+  function projectSnapshot() {
+    requireVM();
+    const targets=runtime.targets.filter(t=>t.isOriginal!==false), opcodes=new Map();
+    for(const target of targets){
+      const blocks=target.blocks?._blocks||target.blocks||{};
+      for(const block of Object.values(blocks))if(block?.opcode)opcodes.set(block.opcode,(opcodes.get(block.opcode)||0)+1);
+    }
+    return { capturedAt:new Date().toISOString(),location:location.origin,targets:targets.map(t=>({
+      id:t.id,name:getName(t),isStage:!!t.isStage,costumes:t.sprite?.costumes?.length||0,sounds:t.sprite?.sounds?.length||0,
+      variables:entries(t).map(([id,v])=>({id,name:v?.name||'',type:v?.type||'',isCloud:!!v?.isCloud,valuePreview:String(Array.isArray(v?.value)?JSON.stringify(v.value):v?.value??'').slice(0,240)}))
+    })),opcodes:Object.fromEntries([...opcodes].sort((a,b)=>a[0].localeCompare(b[0]))),
+    extensions:{CCWMMO:typeof runtime._primitives?.CCWMMO_broadcastMsg==='function',CCWDataRead:typeof runtime._primitives?.CCWData_getValueFromDB==='function',CCWDataWrite:typeof runtime._primitives?.CCWData_setValueToDB==='function'} };
+  }
+  function renderProjectAudit(){
+    const el=$('#projectAudit');if(!el)return;
+    if(!selectedVM){el.textContent='未连接 VM，无法审计作品。';return;}
+    const snapshot=projectSnapshot();
+    el.textContent=`原始目标：${snapshot.targets.length}，变量/列表：${snapshot.targets.reduce((n,t)=>n+t.variables.length,0)}，云变量：${snapshot.targets.reduce((n,t)=>n+t.variables.filter(v=>v.isCloud).length,0)}\n扩展：CCWMMO广播 ${snapshot.extensions.CCWMMO?'可调用':'未加载'} · CCWData读 ${snapshot.extensions.CCWDataRead?'可调用':'未加载'} · 写 ${snapshot.extensions.CCWDataWrite?'可调用':'未加载'}\n角色：${snapshot.targets.map(t=>t.name).join('、').slice(0,2000)}\n已识别操作码：${Object.keys(snapshot.opcodes).length}`;
+  }
+  function addVM(candidate, source) {
+    if (!isVM(candidate)) return false;
+    if (!registry.some(r => r.vm === candidate || r.vm.runtime === candidate.runtime)) {
+      registry.push({ vm: candidate, source });
+      if (!selectedVM) selectVM(candidate);
+      announce(`已发现 VM：${source}`);
+    }
+    stopBindTrap();
+    if (!shown && !host) open();
+    return true;
+  }
+  function stopBindTrap() {
+    const record = bindTrap; bindTrap = null;
+    if (!record) return;
+    record.active = false; clearTimeout(record.timer);
+    if (record.proto.bind === record.wrapper) Object.defineProperty(record.proto, 'bind', record.descriptor);
+  }
+  function startBindTrap() {
+    if (bindTrap || disposed) return;
+    try {
+      const proto = W.Function.prototype, descriptor = Object.getOwnPropertyDescriptor(proto, 'bind');
+      if (!descriptor?.configurable || typeof descriptor.value !== 'function') return;
+      const record = { proto, descriptor, wrapper: null, timer: null, active: true };
+      record.wrapper = function (thisArg, ...args) {
+        const result = Reflect.apply(descriptor.value, this, [thisArg, ...args]);
+        if (record.active && isVM(thisArg)) addVM(thisArg, '启动时捕获');
+        return result;
+      };
+      bindTrap = record; Object.defineProperty(proto, 'bind', { ...descriptor, value: record.wrapper });
+      record.timer = setTimeout(stopBindTrap, 15000);
+      announce('增强检测已开启15秒。若VM已在闭包中创建，仍可能无法获取。');
+    } catch (e) { stopBindTrap(); announce(`增强检测不可用：${e.message}`); }
+  }
+  function discover() {
+    if (disposed) return;
+    lastDiscovery = Date.now();
+    const queue = [], seen = new WeakSet();
+    function seed(v, depth = 0) { if (v && ['object', 'function'].includes(typeof v)) queue.push([v, depth]); }
+    for (const win of [W, window]) {
+      try {
+        for (const key of ['vm','scratchVM','__scratchVM','Scratch','eureka','store','ReduxStore','__REDUX_STORE__']) seed(win[key]);
+        seed(win.eureka?.vm); seed(win.Scratch?.vm);
+        for (const key of Object.getOwnPropertyNames(win).filter(k => /vm|scratch|eureka|gandi|redux|penguin|store/i.test(k)).slice(0, 100)) {
+          const descriptor = Object.getOwnPropertyDescriptor(win, key); if (descriptor && 'value' in descriptor) seed(descriptor.value);
+        }
+      } catch {}
+    }
+    try {
+      const nodes = [...document.querySelectorAll('canvas,#app,#root,[class*="gui"],[class*="stage"],[class*="player"]')].slice(0, 100);
+      if (document.body) nodes.push(document.body);
+      for (const node of nodes) for (let el = node, n = 0; el && n < 6; el = el.parentElement, n++) {
+        for (const key of Object.keys(el)) if (/^(__reactFiber|__reactContainer|__reactInternalInstance|__reactProps)/.test(key)) seed(el[key]);
+      }
+    } catch {}
+    for (let i = 0, count = 0; i < queue.length && count < 6000; i++) {
+      const [obj, depth] = queue[i]; if (!obj || seen.has(obj)) continue;
+      seen.add(obj); count++;
+      if (isVM(obj)) { addVM(obj, '全局对象 / React / Store'); continue; }
+      if (depth >= 14 || obj === W || obj === window || obj === document || obj instanceof Element) continue;
+      try {
+        if (typeof obj.getState === 'function') seed(obj.getState(), depth + 1);
+        const descriptors = Object.getOwnPropertyDescriptors(obj);
+        const keys = Object.keys(descriptors).filter(k => !['alternate','_debugOwner','ownerDocument','renderer','storage','gl','window','document'].includes(k));
+        keys.sort((a,b) => Number(/vm|runtime|state|props|child|return|store|current/i.test(b)) - Number(/vm|runtime|state|props|child|return|store|current/i.test(a)));
+        for (const key of keys.slice(0, 80)) if ('value' in descriptors[key]) seed(descriptors[key].value, depth + 1);
+      } catch {}
+    }
+    if (!selectedVM && host) announce('未发现VM。请先运行作品，可尝试增强检测或刷新页面；不会凭空创建VM。');
+    renderVMs();
+  }
+  function clone(value) {
+    if (value === undefined || value === null || typeof value !== 'object') return value;
+    const text = JSON.stringify(value); if (text.length > 3000000) throw new Error('数据过大，暂不支持备份或写入');
+    return JSON.parse(text);
+  }
+  function equal(a,b) {
+    if (Object.is(a,b)) return true;
+    try { return !!a && !!b && typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+  }
+  function updateVariable(cell) {
+    cell._monitorUpToDate = false;
+    try { selectedVM?.emit?.('variablesUpdate'); runtime?.requestRedraw?.(); } catch {}
+  }
+  function arrayProxy(v) { return Array.isArray(v) ? new Proxy(v, { set:()=>true, deleteProperty:()=>true, defineProperty:()=>true }) : v; }
+  function setLock(cell, value) {
+    let record = locks.get(cell);
+    if (record) { record.value = clone(value); record.view = arrayProxy(record.value); return; }
+    const descriptor = Object.getOwnPropertyDescriptor(cell, 'value');
+    if (!descriptor?.configurable) throw new Error('变量不能被临时锁定；请尝试普通写入');
+    record = { descriptor, value: clone(value), view: null, getter: null };
+    record.view = arrayProxy(record.value); record.getter = () => record.view;
+    Object.defineProperty(cell, 'value', { configurable:true, enumerable:descriptor.enumerable, get:record.getter, set(){} });
+    locks.set(cell, record);
+  }
+  function unlock(cell) {
+    const record = locks.get(cell); if (!record) return false;
+    try {
+      if (Object.getOwnPropertyDescriptor(cell,'value')?.get === record.getter) {
+        Object.defineProperty(cell,'value','value' in record.descriptor ? { ...record.descriptor,value:clone(record.value) } : record.descriptor);
+        if (!('value' in record.descriptor) && record.descriptor.set) Reflect.set(cell,'value',clone(record.value));
+      }
+    } finally { locks.delete(cell); updateVariable(cell); }
+    return true;
+  }
+  function unlockAll() { for (const cell of [...locks.keys()]) { try { unlock(cell); } catch {} } }
+  function write(cell, value, locked = false, remember = true) {
+    const before = clone(cell.value);
+    if (locked) setLock(cell,value);
+    else { unlock(cell); if (!Reflect.set(cell,'value',clone(value))) throw new Error('变量为只读，写入失败'); }
+    if (!equal(cell.value,value)) throw new Error('写入被其他访问器或脚本拒绝。可先解除其他工具锁定，或使用临时锁定');
+    if (remember && !backups.has(cell)) backups.set(cell,before);
+    updateVariable(cell);
+  }
+  function requireVM() {
+    if (disposed || !runtime || !isVM(selectedVM)) throw new Error('尚未连接 Scratch VM');
+    if (getStage(runtime) !== projectStage) { changeProject(); throw new Error('项目已变化，请重新选择变量'); }
+  }
+  function selectedTarget() {
+    requireVM(); const target = targetRows.find(t => String(t.id) === $('#target').value);
+    if (!target || !runtime.targets.includes(target)) throw new Error('所选角色已变化，请重新选择');
+    return target;
+  }
+  function selectedVariable() {
+    const target = selectedTarget(), id = $('#variable').value, cell = getVar(target,id);
+    if (!cell || cell.type === 'broadcast_msg') throw new Error('请选择有效变量或列表');
+    return { target,id,cell };
+  }
+  function delayVerify(cell, expected) {
+    const generation = epoch, sequence = ++verification;
+    setTimeout(() => {
+      if (disposed || generation !== epoch || sequence !== verification || !host) return;
+      $('#readback').textContent = equal(cell.value,expected) ? '延迟读回一致；仅确认本地运行时状态。' : '修改结果被游戏覆盖。可暂停运行，或启用临时锁定再写入。';
+    },650);
+  }
+  function readVariable() {
+    const row = selectedVariable(), {cell} = row, value = cell.value;
+    const type = Array.isArray(value) || value && typeof value === 'object' ? 'json' : typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : 'string';
+    $('#type').value = type; $('#value').value = type === 'json' ? JSON.stringify(value,null,2) : String(value ?? '');
+    readSelection = row;
+    $('#lockValue').checked = locks.has(cell); variableInfo();
+  }
+  function parseValue(cell) {
+    const text = $('#value').value, type = $('#type').value; let result;
+    if (type === 'number') { result = Number(text); if (!text.trim() || !Number.isFinite(result) || Math.abs(result)>Number.MAX_SAFE_INTEGER) throw new Error('请输入安全范围内的有限数字，支持小数'); }
+    else if (type === 'boolean') { if (!['true','false'].includes(text.trim())) throw new Error('布尔值只能是true或false'); result=text.trim()==='true'; }
+    else if (type === 'json') { if (text.length>3000000) throw new Error('JSON过大'); try { result=JSON.parse(text); } catch { throw new Error('JSON格式不正确'); } }
+    else result=text;
+    if (cell.type==='list' && !Array.isArray(result)) throw new Error('列表必须写入JSON数组');
+    return result;
+  }
+  function writeVariable() {
+    const row = selectedVariable(), {cell} = row;
+    if (!readSelection || readSelection.cell !== cell || readSelection.target !== row.target || readSelection.id !== row.id) throw new Error('所选变量已变化，请先点击“读取”再编辑');
+    const value = parseValue(cell);
+    write(cell,value,$('#lockValue').checked);
+    $('#readback').textContent='即时读回一致，等待延迟核对…'; delayVerify(cell,clone(value)); variableInfo();
+    record('变量写入', `${getName(row.target)} / ${cell.name||row.id} (${row.id})`, `本地读回：${String(cell.value).slice(0,160)}`);
+    announce('已写入所选变量。通用控制器不自动联动游戏自定义缓存，也不自动保存云存档。');
+  }
+  function variableInfo() {
+    const target = targetRows.find(t=>String(t.id)===$('#target').value), id = $('#variable').value, cell = getVar(target,id);
+    $('#variableInfo').textContent = cell ? `ID：${id}\n${cell.type==='list'?'列表':typeof cell.value} · ${locks.has(cell)?'临时锁定':'未锁定'}${cell.isCloud?' · 云变量本地镜像':''}` : '没有匹配的变量。';
+  }
+  function renderTargets(force = false) {
+    if (!host) return;
+    const rows=(runtime?.targets||[]).filter(t=>t.isStage||t.isOriginal!==false||$('#clones').checked);
+    const signature=JSON.stringify(rows.map(t=>[t.id,getName(t),t.isOriginal]));
+    const previous=$('#target').value;
+    if (force||signature!==targetSignature) {
+      targetSignature=signature; targetRows=rows; $('#target').replaceChildren();
+      for(const target of rows){const option=document.createElement('option');option.value=String(target.id);option.textContent=`${getName(target)}${target.isOriginal===false?' [克隆]':''} · ${String(target.id).slice(-8)}`;$('#target').appendChild(option);}
+      $('#target').value=rows.some(t=>String(t.id)===previous)?previous:String((rows.find(t=>t.isStage)||rows[0])?.id||'');
+      variableSignature=''; costumeSignature='';
+    } else targetRows=rows;
+    renderVariables();
+  }
+  function renderVariables(force = false) {
+    if (!host) return;
+    const target=targetRows.find(t=>String(t.id)===$('#target').value), q=$('#search').value.trim().toLowerCase();
+    const rows=entries(target).filter(([id,cell])=>cell&&cell.type!=='broadcast_msg'&&`${id} ${cell.name||''}`.toLowerCase().includes(q));
+    const signature=JSON.stringify([target?.id,rows.map(([id,cell])=>[id,cell.name,cell.type])]);
+    const previous=$('#variable').value;
+    if(force||signature!==variableSignature){
+      variableSignature=signature;variableRows=rows;$('#variable').replaceChildren();
+      for(const[id,cell]of rows){const opt=document.createElement('option');opt.value=String(id);const name=String(cell.name||'未命名').replace(/[\u200b-\u200f\u2060\u034f\xad]/g,'').slice(0,45);opt.textContent=`${cell.type==='list'?'[列表] ':''}${name} · ${id}`;$('#variable').appendChild(opt);}
+      $('#variable').value=rows.some(([id])=>String(id)===previous)?previous:String(rows[0]?.[0]||'');
+    }
+    variableInfo();
+  }
+  function readSprite() {
+    const t=selectedTarget();if(t.isStage)throw new Error('舞台没有普通角色坐标和大小');
+    for(const id of ['x','y','size','direction'])$('#'+id).value=String(t[id]??(id==='size'?100:0));$('#visible').checked=t.visible!==false;
+    announce('已读取角色属性。运行中的脚本可能继续修改角色。');
+  }
+  function applySprite() {
+    const t=selectedTarget();if(t.isStage)throw new Error('请选择普通角色或克隆体');
+    const next={};for(const id of ['x','y','size','direction']){const text=$('#'+id).value.trim();const n=Number(text);if(!text||!Number.isFinite(n)||Math.abs(n)>100000)throw new Error('角色属性请输入有效数字，绝对值不超过10万');next[id]=n;}
+    if(next.size<=0)throw new Error('大小必须大于0');
+    if(!changes.has(t))changes.set(t,{x:t.x,y:t.y,size:t.size,direction:t.direction,visible:t.visible});
+    position(t,next.x,next.y);property(t,'size',next.size,'setSize');property(t,'direction',next.direction,'setDirection');property(t,'visible',$('#visible').checked,'setVisible');
+    runtime.requestRedraw?.();announce(`已应用角色属性；实际 x=${t.x} y=${t.y} 大小=${t.size} 方向=${t.direction}，可能受引擎限制或游戏脚本覆盖。`);
+  }
+  function position(t,x,y){if(typeof t.setXY==='function')t.setXY(x,y);else{t.x=x;t.y=y;}}
+  function property(t,key,value,method){if(typeof t[method]==='function')t[method](value);else t[key]=value;}
+  function restoreSprite(){const t=selectedTarget(),r=changes.get(t);if(!r)throw new Error('没有此角色的修改备份');position(t,r.x,r.y);property(t,'size',r.size,'setSize');property(t,'direction',r.direction,'setDirection');property(t,'visible',r.visible,'setVisible');changes.delete(t);runtime.requestRedraw?.();announce('已恢复角色首次编辑前属性。');readSprite();}
+  async function importSprite() {
+    requireVM();
+    if(spriteBusy)throw Error('已有角色导入任务');
+    if(typeof selectedVM.addSprite!=='function')throw Error('当前 VM 不支持 addSprite 角色导入');
+    const file=$('#spriteFile').files?.[0];
+    if(!file)throw Error('请先选择 .sprite3 或 .sprite2 文件');
+    if(!/\.sprite[23]$/i.test(file.name))throw Error('角色导入仅支持 .sprite3 / .sprite2 文件');
+    if(file.size>30*1024*1024)throw Error('文件超过30MB，暂不导入');
+    const owner=selectedVM,generation=epoch,before=new Set(runtime.targets.map(t=>t.id));
+    spriteBusy=true;$('#importStatus').textContent='正在读取并导入角色…';
+    try {
+      const bytes=await file.arrayBuffer();
+      if(owner!==selectedVM||generation!==epoch||disposed)throw Error('作品已切换，取消导入');
+      await owner.addSprite(bytes);
+      if(owner!==selectedVM||generation!==epoch||disposed)return;
+      const added=runtime.targets.filter(t=>!before.has(t.id)&&t.isOriginal!==false&&!t.isStage);
+      $('#importStatus').textContent=`导入操作完成；新角色 ${added.length} 个。编辑器中的更改需要在平台保存作品。`;
+      targetSignature='';renderTargets(true);
+      if(added[0])$('#target').value=String(added[0].id);
+      record('插入角色',file.name,`运行时新增 ${added.length} 个原始角色`);
+      announce('已通过当前 VM 的 addSprite 导入角色。');
+    }catch(e){$('#importStatus').textContent='导入失败：'+(e.message||String(e));record('角色导入失败',file.name,e.message||String(e));throw e;}
+    finally{spriteBusy=false;$('#spriteFile').value='';}
+  }
+  async function exportSprite(){
+    const t=selectedTarget();if(t.isStage||t.isOriginal===false)throw Error('请选择一个原始角色导出');
+    if(typeof selectedVM.exportSprite!=='function')throw Error('当前 VM 不支持 exportSprite');
+    const owner=selectedVM,generation=epoch,result=await owner.exportSprite(t.id);
+    if(owner!==selectedVM||generation!==epoch||disposed)return;
+    const blob=result instanceof Blob?result:new Blob([result],{type:'application/x.scratch.sprite3'});
+    if(!blob.size)throw Error('引擎返回了空文件');
+    download(blob,`${String(getName(t)).replace(/[\\/:*?"<>|]/g,'_').slice(0,60)}.sprite3`);
+    record('导出角色',getName(t),`${blob.size} 字节`);
+    announce('已将角色交给浏览器下载。');
+  }
+  function renameSprite(){
+    const t=selectedTarget(),name=$('#spriteName').value.trim();
+    if(t.isStage||t.isOriginal===false||!t.sprite)throw Error('请选择一个原始角色');
+    if(!name||name.length>100)throw Error('角色名须为1～100字');
+    const old=t.sprite.name;t.sprite.name=name;selectedVM.emit?.('targetsUpdate');targetSignature='';renderTargets(true);$('#target').value=String(t.id);
+    record('角色重命名',old,name);announce(`已将角色“${old}”改名为“${name}”。`);
+  }
+  function renderCostumes(){
+    if(!host)return;const target=targetRows.find(t=>String(t.id)===$('#target').value),costumes=target?.sprite?.costumes||[];
+    const signature=JSON.stringify([target?.id,costumes.map(c=>c.name)]);if(signature===costumeSignature)return;costumeSignature=signature;
+    $('#costume').replaceChildren();costumes.forEach((c,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=c.name||`造型${i+1}`;$('#costume').appendChild(option)});$('#costume').value=String(target?.currentCostume||0);
+  }
+  function stopPause(){const r=pausePatch;pausePatch=null;if(!r)return;r.active=false;if(r.owner.stepThreads===r.wrapper)r.owner.stepThreads=r.original;}
+  function pause(){
+    requireVM();if(pausePatch){stopPause();announce('已恢复执行。');return;}
+    const owner=runtime.sequencer;
+    if(typeof owner?.stepThreads!=='function')throw new Error('此引擎没有可兼容的线程暂停接口');
+    const r={runtime,owner,original:owner.stepThreads,active:true,single:false,wrapper:null};
+    r.wrapper=function(...args){if(r.active&&!r.single)return [];return Reflect.apply(r.original,this,args)};
+    owner.stepThreads=r.wrapper;pausePatch=r;announce('已暂停脚本线程步进；浏览器计时器及网络不一定暂停。');
+  }
+  function singleStep(){requireVM();const r=pausePatch;if(!r)throw new Error('请先暂停执行');if(typeof r.runtime._step!=='function')throw new Error('此引擎不支持单步');r.single=true;try{r.runtime._step()}finally{r.single=false}announce('已执行一个运行时步进。');}
+  function greenFlag(){requireVM();stopPause();if(typeof selectedVM.greenFlag!=='function')throw new Error('此引擎不支持绿旗接口');selectedVM.greenFlag();announce('已触发绿旗；项目可能自行重新初始化变量。');}
+  function stopAll(){requireVM();stopPause();const owner=typeof selectedVM.stopAll==='function'?selectedVM:runtime;if(typeof owner.stopAll!=='function')throw new Error('此引擎不支持停止接口');owner.stopAll();announce('已停止当前VM脚本。');}
+  function stopMonitor(){const r=broadcastPatch;broadcastPatch=null;if(!r)return;r.active=false;if(r.runtime.startHats===r.wrapper)r.runtime.startHats=r.original;}
+  function monitor(){
+    requireVM();if(!$('#monitor').checked){stopMonitor();return;}if(broadcastPatch)return;
+    if(typeof runtime.startHats!=='function')throw new Error('没有可兼容的广播入口');
+    const r={runtime,original:runtime.startHats,active:true,wrapper:null};r.wrapper=function(...args){
+      if(r.active&&args[0]==='event_whenbroadcastreceived'){broadcasts.unshift(String(args[1]?.BROADCAST_OPTION||'（未命名）'));broadcasts.splice(50);}
+      return Reflect.apply(r.original,this,args);
+    };runtime.startHats=r.wrapper;broadcastPatch=r;announce('广播监测已开启，所有广播原样放行。');
+  }
+  function renderBroadcasts(){
+    if(!host)return;const names=new Set();for(const t of runtime?.targets||[])for(const[,cell]of entries(t))if(cell?.type==='broadcast_msg')names.add(String(cell.name||cell.value||''));
+    const signature=JSON.stringify([...names]);if($('#broadcastNames').dataset.signature!==signature){$('#broadcastNames').dataset.signature=signature;$('#broadcastNames').replaceChildren();for(const name of names){const opt=document.createElement('option');opt.value=name;$('#broadcastNames').appendChild(opt);}}
+    $('#broadcastLog').textContent=broadcasts.length?broadcasts.map(s=>s+'（已放行）').join('\n'):'暂无广播记录';
+  }
+  function sendBroadcast(){requireVM();const name=$('#broadcastName').value.trim();if(!name||name.length>200)throw new Error('广播名称请输入1～200个字符');if(typeof runtime.startHats!=='function')throw new Error('不支持广播接口');const threads=runtime.startHats('event_whenbroadcastreceived',{BROADCAST_OPTION:name});announce(`已触发广播“${name}”，启动线程数：${Array.isArray(threads)?threads.length:'未知'}`);}
+  async function sendMMO() {
+    requireVM();
+    const type=$('#mmoType').value.trim(), content=$('#mmoContent').value;
+    if (!type || type.length>200 || content.length>20000) throw new Error('消息类型须为1～200字，消息内容不超过20000字');
+    const primitive=runtime?._primitives?.CCWMMO_broadcastMsg;
+    if(typeof primitive!=='function') throw new Error('当前作品没有加载 CCWMMO_broadcastMsg 扩展操作');
+    if(mmoBusy || Date.now()-lastMmoSend<1200) throw new Error('请等待上一条 MMO 消息完成，发送间隔至少1.2秒');
+    const stage=getStage(runtime), owner=runtime, generation=epoch;
+    if(!stage) throw new Error('作品尚未加载舞台目标');
+    mmoBusy=true;lastMmoSend=Date.now();$('#mmoStatus').textContent='正在调用作品的 MMO 广播操作…';
+    try {
+      const result=await primitive({TYPE:type,CONTENT:content},{target:stage,runtime:owner});
+      if(disposed || owner!==runtime || generation!==epoch) return;
+      const detail=result===undefined?'操作未返回确认':typeof result==='string'?result:JSON.stringify(result);
+      $('#mmoStatus').textContent=`扩展调用完成：${String(detail).slice(0,500)}\n是否到达其他玩家由连接状态和作品接收逻辑决定。`;
+      record('MMO广播', `类型 ${type}，内容长度 ${content.length}`, `扩展返回：${String(detail).slice(0,160)}`);
+      announce('已调用当前作品的 CCWMMO 广播操作。');
+    } catch(e) {
+      record('MMO广播失败', type, e.message||String(e));throw e;
+    } finally {mmoBusy=false;}
+  }
+  function renderExtensions(){
+    if(!host)return;const q=$('#extensionSearch').value.trim().toLowerCase(),groups=new Map();
+    for(const name of Object.keys(runtime?._primitives||{})){if(typeof runtime._primitives[name]!=='function')continue;const prefix=name.split('_')[0];if(!groups.has(prefix))groups.set(prefix,[]);groups.get(prefix).push(name);}
+    const lines=[];for(const[prefix,names]of [...groups].sort((a,b)=>a[0].localeCompare(b[0]))){const selected=names.filter(n=>n.toLowerCase().includes(q));if(!selected.length)continue;lines.push(`${prefix} · ${names.length} 个操作`);for(const n of selected)lines.push('  '+n);}
+    $('#extensions').textContent=lines.slice(0,600).join('\n')||'没有匹配项。';
+  }
+  function postKey(key,down){requireVM();if(typeof selectedVM.postIOData!=='function')throw new Error('不支持键盘输入接口');selectedVM.postIOData('keyboard',{key,isDown:down});if(down)pressedKeys.add(key);else pressedKeys.delete(key);}
+  function releaseKeys(){for(const key of pressedKeys){try{selectedVM?.postIOData?.('keyboard',{key,isDown:false})}catch{}}pressedKeys.clear();}
+  function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.documentElement.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
+  async function exportProject(){
+    requireVM();if(busy)return;if(typeof selectedVM.saveProjectSb3!=='function')throw new Error('此引擎没有项目导出接口');
+    const owner=selectedVM,generation=epoch;busy=true;announce('正在打包SB3，素材较多时需要等待…');
+    try{const result=await owner.saveProjectSb3();if(disposed||generation!==epoch||owner!==selectedVM)throw new Error('项目已切换，取消旧导出结果');if(result==null)throw new Error('引擎没有返回项目文件');const blob=result instanceof Blob?result:new Blob([result],{type:'application/x.scratch.sb3'});if(!blob.size)throw new Error('项目文件为空');download(blob,'scratch-project.sb3');announce('已交给浏览器下载SB3。');}finally{busy=false;}
+  }
+  function exportVariables(){const t=selectedTarget();const vars=entries(t).filter(([,v])=>v?.type!=='broadcast_msg').map(([id,v])=>({id,name:v.name,type:v.type||'',isCloud:!!v.isCloud,value:clone(v.value)}));download(new Blob([JSON.stringify({target:getName(t),targetId:t.id,variables:vars},null,2)],{type:'application/json'}),'scratch-target-variables.json');announce('已导出当前角色变量JSON，仅作备份，不是云端存档。');}
+  let dataBusy=false;
+  function renderCloudData(){
+    if(!host)return;
+    const read=typeof runtime?._primitives?.CCWData_getValueFromDB==='function',write=typeof runtime?._primitives?.CCWData_setValueToDB==='function';
+    $('#dataInfo').textContent='CCWData读取：'+(read?'可调用':'未加载')+' · 写入：'+(write?'可调用':'未加载');
+    $('#dataRead').disabled=dataBusy||!read;$('#dataWrite').disabled=dataBusy||!write;
+  }
+  async function accessCloudData(writing){
+    requireVM();if(dataBusy)throw Error('已有云数据请求处理中');
+    if(writing && Date.now()-lastCloudDataWrite<1200)throw Error('云数据写入间隔至少1.2秒');
+    const key=$('#dataKey').value.trim();if(!key||key.length>2048)throw Error('请填写有效的数据键KEY');
+    const args={KEY:key};if(writing){args.VALUE=$('#dataValue').value;if(args.VALUE.length>1000000)throw Error('数据值过大');}
+    const fn=runtime?._primitives?.[writing?'CCWData_setValueToDB':'CCWData_getValueFromDB'];
+    if(typeof fn!=='function')throw Error('当前作品未加载兼容的云数据扩展');
+    const owner=runtime,generation=epoch,target=getStage(runtime);if(!target)throw Error('没有舞台目标');dataBusy=true;if(writing)lastCloudDataWrite=Date.now();renderCloudData();$('#dataResult').textContent='请求处理中…';
+    try{
+      const result=await fn(args,{target,runtime:owner});
+      if(disposed||owner!==runtime||generation!==epoch)return;
+      const text=typeof result==='string'?result:result===undefined?'接口未返回结果':JSON.stringify(result,null,2);
+      $('#dataResult').textContent=(writing?'写入接口返回（不代表持久化确认）：\n':'读取接口返回：\n')+String(text).slice(0,1000000);
+      record(writing?'云数据写入':'云数据读取',key,`接口返回：${String(text).slice(0,160)}`);
+      if(!writing&&result!==undefined)$('#dataValue').value=typeof result==='string'?result:JSON.stringify(result);
+    }catch(e){if(!disposed&&owner===runtime&&generation===epoch)$('#dataResult').textContent='请求失败：'+(e.message||String(e));record(writing?'云数据写入失败':'云数据读取失败',key,e.message||String(e));throw e;}
+    finally{dataBusy=false;if(!disposed)renderCloudData();}
+  }
+  let cloudRows=[],cloudSignature='',cloudReadCell=null,cloudSending=false,lastCloudSend=0;
+  function renderCloud(force=false){
+    if(!host)return;
+    const previous=$('#cloudVariable').value;
+    cloudRows=[];
+    for(const target of runtime?.targets||[])if(target.isOriginal!==false)for(const[id,cell]of entries(target))if(cell?.isCloud)cloudRows.push({target,id,cell,key:JSON.stringify([target.id,id])});
+    const signature=JSON.stringify(cloudRows.map(r=>[r.key,r.cell.name]));
+    if(force||signature!==cloudSignature){cloudSignature=signature;$('#cloudVariable').replaceChildren();for(const row of cloudRows){const option=document.createElement('option');option.value=row.key;option.textContent=getName(row.target)+' · '+row.cell.name+' · '+row.id;$('#cloudVariable').appendChild(option);}$('#cloudVariable').value=cloudRows.some(r=>r.key===previous)?previous:cloudRows[0]?.key||'';}
+    const device=runtime?.ioDevices?.cloud;
+    $('#cloudInfo').textContent='云变量 '+cloudRows.length+' 个 · '+(device?.provider&&typeof device.requestUpdateVariable==='function'&&typeof device.provider.updateVariable==='function'?'检测到云提供器（连接状态以平台为准）':'没有可用的标准云提供器；仅支持本地修改');
+  }
+  function selectedCloud(){requireVM();const row=cloudRows.find(r=>r.key===$('#cloudVariable').value);if(!row||getVar(row.target,row.id)!==row.cell||!row.cell.isCloud)throw Error('云变量已变化，请刷新列表');return row;}
+  function readCloud(){const row=selectedCloud();cloudReadCell=row.cell;$('#cloudValue').value=String(row.cell.value??'');$('#cloudStatus').textContent='已读取当前VM镜像；不是向服务器发起查询。';}
+  async function writeCloud(sync){
+    const {cell}=selectedCloud();if(cell!==cloudReadCell)throw Error('请先读取所选云变量');
+    const value=$('#cloudValue').value.trim();if(!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)||value.length>10000)throw Error('请输入有效数字文本，平台可能还有额外长度限制');
+    if(locks.has(cell))throw Error('请先在变量页解除该变量的临时锁定');
+    if(!sync){write(cell,value,false);$('#cloudStatus').textContent='已修改本地镜像，未请求云同步。';record('云变量镜像',cell.name,'仅本地修改');return;}
+    const device=runtime?.ioDevices?.cloud;
+    if(!device?.provider||typeof device.provider.updateVariable!=='function'||typeof device.requestUpdateVariable!=='function')throw Error('当前VM没有可用的标准云提供器');
+    if(cloudSending||Date.now()-lastCloudSend<1000)throw Error('请稍候再提交云变量');
+    cloudSending=true;lastCloudSend=Date.now();const owner=runtime,generation=epoch;
+    try{write(cell,value,false);await device.requestUpdateVariable(cell.name,value);if(owner===runtime&&generation===epoch){$('#cloudStatus').textContent='已调用云接口提交请求；尚无服务器保存确认。';record('云变量提交',cell.name,'已调用当前 VM 云提供器');}}
+    catch(e){throw Error('云请求失败；本地镜像可能已修改：'+e.message);}finally{cloudSending=false;}
+  }
+  function resetSession(){unlockAll();stopPause();stopMonitor();releaseKeys();backups.clear();changes.clear();readSelection=null;cloudReadCell=null;cloudSignature='';verification++;broadcasts.length=0;targetSignature=variableSignature=costumeSignature='';}
+  function lockPanel(){resetSession();}
+  function changeProject(){lockPanel();projectStage=getStage(runtime);epoch++;announce('当前VM已加载不同项目，临时修改已解除。');}
+  function selectVM(next){
+    if(selectedVM===next)return;lockPanel();selectedVM=next;runtime=next?.runtime||null;projectStage=getStage(runtime);epoch++;renderVMs();renderTargets(true);
+  }
+  function renderVMs(){
+    if(!host)return;const before=registry.findIndex(r=>r.vm===selectedVM);$('#vm').replaceChildren();registry.forEach((r,i)=>{const option=document.createElement('option');option.value=String(i);option.textContent=`VM ${i+1} · ${r.vm.runtime.targets.length} 个目标 · ${r.source}`;$('#vm').appendChild(option)});$('#vm').value=String(before);update();
+  }
+  function update(){
+    if(!host||disposed)return;
+    $('#connection').textContent=selectedVM?`已连接 VM ${registry.findIndex(r=>r.vm===selectedVM)+1} · 目标 ${runtime.targets.length} · 线程 ${runtime.threads?.length??'—'}`:'未连接VM；请先打开并运行作品。';
+    $('#state').textContent=`免密钥 · 锁定变量 ${locks.size} · ${pausePatch?'已暂停':'运行步进未暂停'}`;
+    $('#pause').textContent=pausePatch?'恢复执行':'暂停执行';$('#step').disabled=!pausePatch;
+    $('#exportProject').disabled=busy||typeof selectedVM?.saveProjectSb3!=='function';
+    $('#controls').disabled=!selectedVM;
+    $('#message').textContent=lastMessage;
+    if(selectedVM){renderTargets();if(activeTab==='sprite')renderCostumes();if(activeTab==='events')renderBroadcasts();if(activeTab==='cloud')renderCloud();if(activeTab==='cloudData')renderCloudData();if(activeTab==='mmo')$('#sendMMO').disabled=mmoBusy||typeof runtime?._primitives?.CCWMMO_broadcastMsg!=='function';}
+  }
+  function action(fn){return async()=>{try{await fn()}catch(e){announce(e.message||String(e))}};}
+  function tab(name){activeTab=name;for(const button of shadow.querySelectorAll('[data-tab]'))button.classList.toggle('selected',button.dataset.tab===name);for(const panel of shadow.querySelectorAll('[data-panel]'))panel.hidden=panel.dataset.panel!==name;if(name==='extensions')renderExtensions();if(name==='audit')renderProjectAudit();update();}
+  function mount(){
+    if(host||!document.documentElement)return;
+    host=document.createElement('div');host.id='zytt-scratch-audit';host.style.cssText='position:fixed;left:22px;top:65px;z-index:2147483647;';shadow=host.attachShadow({mode:'open'});
+    shadow.innerHTML=`
+      <style>
+        :host{font:13px/1.5 system-ui,sans-serif;color:#fff4e8;color-scheme:dark}*{box-sizing:border-box}
+        .box{width:min(430px,96vw);background:#131720;border:1px solid #7a5141;border-radius:17px;box-shadow:0 16px 56px #0009,0 0 24px #ff7a3b22;overflow:hidden}
+        header{display:flex;align-items:center;gap:7px;padding:12px 14px;background:linear-gradient(110deg,#4c3137,#a14e2b);cursor:move;touch-action:none;user-select:none}strong{flex:1;font-size:16px}
+        button,input,select,textarea{font:inherit}button{color:#fff4e8;background:#473849;border:1px solid #8a6356;border-radius:7px;padding:6px 8px;cursor:pointer}button:hover{background:#6d4550}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid #ffb97b;outline-offset:1px}button:disabled{opacity:.4;cursor:default}header button{padding:2px 8px}
+        main{padding:12px;max-height:78vh;overflow:auto}.card{padding:10px;background:#252430;border-radius:10px;margin-bottom:10px}p{color:#d0b4a7;font-size:12px;margin:0 0 7px;overflow-wrap:anywhere}
+        input,select,textarea{background:#171824;border:1px solid #6f5558;border-radius:6px;color:#fff4e8;padding:6px;min-width:0}select,textarea,input[type=password]{width:100%}textarea{min-height:90px;resize:vertical;font:12px/1.5 monospace}input[type=number]{width:100px}input[type=checkbox]{accent-color:#ff9d64}
+        label{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0}label input[type=text]{width:65%}.row{display:flex;gap:6px;margin-top:8px}.row>*{flex:1}.tabs{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:10px}.selected{border-color:#ffc281;background:#81504c}.info{white-space:pre-wrap;word-break:break-all;font-size:11px;color:#eac5af;margin-top:7px}
+        .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}pre{font:11px/1.5 monospace;white-space:pre-wrap;word-break:break-all;max-height:230px;overflow:auto;color:#e9cbbb}
+        fieldset{border:0;margin:0;padding:0;min-width:0}[hidden]{display:none!important}.mini{width:54px;height:54px;border-radius:50%;box-shadow:0 0 18px #ff9d64,0 0 38px #ff8a4099;animation:halo 2.5s ease-in-out infinite}.mini main,.mini header strong,.mini #hide{display:none}.mini header{width:54px;height:54px;padding:0;justify-content:center}.mini #mini{width:54px;height:54px;background:transparent;border:0;color:#ffe3ac;font-size:23px;font-weight:900}.danger{background:#663f47;border-color:#9b6770}#log{max-height:100px;overflow:auto}@keyframes halo{50%{box-shadow:0 0 24px #ffc985,0 0 45px #ff8a40bb}}@media(prefers-reduced-motion:reduce){.mini{animation:none}}
+      </style>
+      <div class="box"><header><strong>✦ Scratch 作品审计台</strong><button id="mini" title="最小化">−</button><button id="hide" title="隐藏；Ctrl+Alt+M重新显示">×</button></header>
+        <main><p id="connection">等待检测</p><p id="state"></p>
+          <div class="card"><select id="vm" aria-label="选择VM"></select><div class="row"><button id="scan">重新检测</button><button id="enhanced">增强检测15秒</button></div><p style="margin-top:7px">支持常见Scratch 3、TurboWarp、Gandi等兼容VM。私有闭包、Scratch 2/Flash及部分隔离环境无法保证获取。</p></div>
+          <fieldset id="controls" disabled>
+            <div class="card"><select id="target" aria-label="选择角色"></select><label>显示克隆体<input id="clones" type="checkbox"></label></div>
+            <div class="tabs"><button data-tab="variables" class="selected">变量</button><button data-tab="cloud">云变量</button><button data-tab="cloudData">云数据</button><button data-tab="sprite">角色</button><button data-tab="runtime">运行</button><button data-tab="events">广播</button><button data-tab="mmo">MMO</button><button data-tab="extensions">操作列表</button><button data-tab="audit">审计记录</button></div>
+            <section data-panel="variables" class="card">
+              <input id="search" type="text" placeholder="搜索所选角色的变量名或ID" style="width:100%"><select id="variable" aria-label="选择变量" style="margin-top:7px"></select><p id="variableInfo" class="info"></p>
+              <select id="type"><option value="number">数字（支持小数）</option><option value="string">文本</option><option value="boolean">布尔值</option><option value="json">JSON / 列表</option></select><textarea id="value" aria-label="变量值" spellcheck="false"></textarea>
+              <label>临时锁定，阻止游戏覆盖<input id="lockValue" type="checkbox"></label><div class="row"><button id="read">读取</button><button id="write">写入并核对</button><button id="unlockValue">解除锁定</button></div>
+              <div class="row"><button id="restoreValue">恢复此变量首次修改前值</button><button id="unlockAll">解除全部锁定</button></div><p id="readback" class="info">不会自动修改云端数据库或管理员权限。</p>
+            </section>
+            <section data-panel="cloud" class="card" hidden><p>列出标记为isCloud的变量。平台自定义数据库扩展不一定属于此类。</p><select id="cloudVariable" aria-label="选择云变量"></select><div class="row"><button id="cloudRefresh">刷新列表</button><button id="cloudRead">读取当前镜像</button></div><p id="cloudInfo" class="info"></p><textarea id="cloudValue" aria-label="云变量新值" placeholder="填写数字文本，保留大整数和前导零"></textarea><div class="row"><button id="cloudLocal">仅修改本地</button><button id="cloudSend">写入并请求云同步</button></div><p>云端操作使用当前页面已有的云服务连接和账号权限。不创建连接，不连续发送；请求已提交不代表服务器确认保存。</p><p id="cloudStatus" class="info"></p></section>
+            <section data-panel="cloudData" class="card" hidden><p>使用作品已加载的云数据库扩展。当前适配CCWData的KEY/VALUE接口；其他平台需要对应适配器。</p><p id="dataInfo"></p><label>数据键KEY<input id="dataKey" type="text" placeholder="填写作品使用的数据键"></label><textarea id="dataValue" aria-label="云数据值" placeholder="文本值；如接口要求JSON，请填写JSON文本"></textarea><div class="row"><button id="dataRead">读取云数据</button><button id="dataWrite">写入云数据</button></div><pre id="dataResult">尚未操作</pre><p>不会自动读取、扫描数据键，也不更改账号权限。写入会提交真实云端请求。</p></section>
+            <section data-panel="sprite" class="card" hidden><div class="grid"><label>X<input id="x" type="number" value="0"></label><label>Y<input id="y" type="number" value="0"></label><label>大小%<input id="size" type="number" value="100"></label><label>方向<input id="direction" type="number" value="90"></label></div><label>可见<input id="visible" type="checkbox" checked></label><div class="row"><button id="readSprite">读取属性</button><button id="applySprite">应用属性</button><button id="restoreSprite">恢复</button></div><select id="costume" style="margin-top:9px"></select><div class="row"><button id="setCostume">切换造型</button></div><p style="margin-top:8px">运行中的项目脚本可能重新设置角色属性。需要稳定检查时，可先暂停执行。</p><label>角色名称<input id="spriteName" type="text" placeholder="新的角色名称"></label><div class="row"><button id="renameSprite">重命名所选角色</button><button id="exportSprite">导出角色</button></div><label>插入角色文件<input id="spriteFile" type="file" accept=".sprite3,.sprite2"></label><button id="importSprite">插入 .sprite3 / .sprite2 角色</button><p id="importStatus" class="info">导入只更改当前VM中的作品，发布前请在编辑器内保存。</p></section>
+            <section data-panel="runtime" class="card" hidden><div class="row"><button id="green">绿旗运行</button><button id="stop" class="danger">停止全部脚本</button></div><div class="row"><button id="pause">暂停执行</button><button id="step">单步</button></div><p style="margin-top:8px">暂停只拦住当前VM的步进；浏览器计时器及联网消息可能继续。</p><label>虚拟按键<input id="keyName" type="text" value="space" placeholder="space / a / ArrowUp"></label><div class="row"><button id="keyDown">按下</button><button id="keyUp">松开</button><button id="releaseKeys">松开全部</button></div><div class="row"><button id="exportProject">导出当前SB3</button><button id="exportVariables">导出所选角色变量JSON</button></div><p style="margin-top:8px">导出包含当前运行数据；导出项目不等于保存线上游戏存档。</p></section>
+            <section data-panel="events" class="card" hidden><label>广播监测（全部放行）<input id="monitor" type="checkbox"></label><input id="broadcastName" type="text" list="broadcastNames" placeholder="输入广播名" style="width:100%"><datalist id="broadcastNames"></datalist><div class="row"><button id="sendBroadcast">手动触发</button><button id="clearBroadcasts">清空记录</button></div><pre id="broadcastLog">暂无广播记录</pre></section>
+            <section data-panel="mmo" class="card" hidden><p>使用当前作品已注册的 CCWMMO 广播积木，TYPE 为消息类型，CONTENT 为文本内容。接收方需由作品脚本处理。</p><label>消息类型 TYPE<input id="mmoType" type="text" placeholder="例如 chat"></label><textarea id="mmoContent" aria-label="MMO消息内容" placeholder="广播内容（文本）"></textarea><button id="sendMMO">向当前房间发送一次 MMO 广播</button><pre id="mmoStatus">尚未发送。</pre><p>连接状态、房间和服务端权限由作品与平台决定；一次操作调用不等于全服到达。</p></section>
+            <section data-panel="extensions" class="card" hidden><input id="extensionSearch" type="text" placeholder="按opcode搜索" style="width:100%"><div class="row"><button id="refreshExtensions">刷新操作列表</button></div><pre id="extensions"></pre><p>只读列出当前VM已注册的原生和扩展操作，不伪造返回值、不调用未知网络操作。</p></section>
+            <section data-panel="audit" class="card" hidden><p>作品结构概览：读取当前VM目标、变量及已注册扩展。</p><pre id="projectAudit">等待检测。</pre><div class="row"><button id="refreshAudit">刷新概览</button><button id="exportSnapshot">导出结构JSON</button></div><p>操作记录仅存于本次页面会话；刷新即清空，不代表服务器审计日志。</p><div class="row"><button id="exportAudit">导出审计JSON</button><button id="clearAudit">清空记录</button></div><pre id="auditLog">暂无操作记录。</pre></section>
+          </fieldset>
+          <p id="message" style="margin-top:10px"></p><pre id="log"></pre><div class="row"><button id="dispose">停用并移除控制器</button></div>
+        </main>
+      </div>`;
+    document.documentElement.appendChild(host);host.hidden=!shown;
+    on($('#dataRead'),'click',action(()=>accessCloudData(false)));on($('#dataWrite'),'click',action(()=>accessCloudData(true)));
+    on($('#sendMMO'),'click',action(sendMMO));
+    on($('#importSprite'),'click',action(importSprite));on($('#exportSprite'),'click',action(exportSprite));on($('#renameSprite'),'click',action(renameSprite));
+    on($('#exportAudit'),'click',()=>{download(new Blob([JSON.stringify({schema:1,project:projectStage?.sprite?.name||'',createdAt:new Date().toISOString(),entries:audit},null,2)],{type:'application/json'}),'scratch-audit-log.json');announce('已导出本次会话的审计记录。')});
+    on($('#refreshAudit'),'click',action(renderProjectAudit));
+    on($('#exportSnapshot'),'click',action(()=>{const snapshot=projectSnapshot();download(new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json'}),'scratch-project-audit.json');announce('已导出作品结构审计JSON。')}));
+    on($('#clearAudit'),'click',()=>{audit.length=0;renderAudit();announce('已清空本次会话审计记录。')});
+    on($('#cloudRefresh'),'click',action(()=>renderCloud(true)));on($('#cloudRead'),'click',action(readCloud));on($('#cloudVariable'),'change',action(readCloud));on($('#cloudLocal'),'click',action(()=>writeCloud(false)));on($('#cloudSend'),'click',action(()=>writeCloud(true)));
+    on($('#scan'),'click',discover);on($('#enhanced'),'click',startBindTrap);
+    on($('#vm'),'change',()=>{const r=registry[Number($('#vm').value)];if(r)selectVM(r.vm)});
+    on($('#target'),'change',()=>{variableSignature=costumeSignature='';renderVariables(true);renderCostumes();if(activeTab==='sprite')action(readSprite)()});
+    on($('#clones'),'change',()=>renderTargets(true));on($('#search'),'input',()=>renderVariables(true));on($('#variable'),'change',action(readVariable));
+    on($('#read'),'click',action(readVariable));on($('#write'),'click',action(writeVariable));
+    on($('#unlockValue'),'click',action(()=>{const{cell}=selectedVariable();announce(unlock(cell)?'已解除所选变量锁定。':'所选变量未被本工具锁定。');$('#lockValue').checked=false;variableInfo()}));
+    on($('#unlockAll'),'click',action(()=>{requireVM();unlockAll();$('#lockValue').checked=false;variableInfo();announce('已解除全部变量临时锁定。')}));
+    on($('#restoreValue'),'click',action(()=>{const{cell}=selectedVariable();if(!backups.has(cell))throw new Error('没有此变量的备份');const original=clone(backups.get(cell));write(cell,original,false,false);backups.delete(cell);readVariable();delayVerify(cell,original);announce('已恢复本次首次修改前值；云端未自动保存。')}));
+    for(const button of shadow.querySelectorAll('[data-tab]'))on(button,'click',()=>tab(button.dataset.tab));
+    for(const[id,fn]of [['readSprite',readSprite],['applySprite',applySprite],['restoreSprite',restoreSprite],['green',greenFlag],['stop',stopAll],['pause',pause],['step',singleStep],['sendBroadcast',sendBroadcast],['exportProject',exportProject],['exportVariables',exportVariables]])on($('#'+id),'click',action(fn));
+    on($('#setCostume'),'click',action(()=>{const t=selectedTarget(),i=Number($('#costume').value);if(typeof t.setCostume!=='function'||!Number.isInteger(i)||!t.sprite?.costumes?.[i])throw new Error('该角色或引擎不支持此造型切换');t.setCostume(i);announce('已请求切换造型。')}));
+    on($('#monitor'),'change',action(()=>{try{monitor()}catch(e){$('#monitor').checked=false;throw e}}));on($('#clearBroadcasts'),'click',()=>{broadcasts.length=0;renderBroadcasts()});
+    on($('#refreshExtensions'),'click',renderExtensions);on($('#extensionSearch'),'input',renderExtensions);
+    on($('#keyDown'),'click',action(()=>postKey($('#keyName').value.trim(),true)));on($('#keyUp'),'click',action(()=>postKey($('#keyName').value.trim(),false)));on($('#releaseKeys'),'click',()=>{releaseKeys();announce('已松开本工具按下的全部虚拟按键。')});
+    let skipMiniClick=false;
+    on($('#mini'),'click',()=>{if(skipMiniClick){skipMiniClick=false;return;}minimized=!minimized;$('.box').classList.toggle('mini',minimized);$('#mini').textContent=minimized?'Z':'−';$('#mini').title=minimized?'打开作品审计台':'最小化';clamp()});
+    on($('header'),'click',e=>{if(minimized&&e.target===$('header'))$('#mini').click()});
+    on($('#hide'),'click',()=>{shown=false;host.hidden=true});on($('#dispose'),'click',dispose);
+    let drag=null;on($('header'),'pointerdown',e=>{if(e.target.closest('button')&&!minimized)return;const r=host.getBoundingClientRect();drag={id:e.pointerId,x:e.clientX-r.left,y:e.clientY-r.top,startX:e.clientX,startY:e.clientY,moved:false};$('header').setPointerCapture(e.pointerId);if(!minimized)e.preventDefault()});
+    on($('header'),'pointermove',e=>{if(drag?.id!==e.pointerId)return;if(Math.hypot(e.clientX-drag.startX,e.clientY-drag.startY)>5)drag.moved=true;if(!drag.moved)return;host.style.left=(e.clientX-drag.x)+'px';host.style.top=(e.clientY-drag.y)+'px';clamp()});
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])on($('header'),event,()=>{if(drag?.moved&&minimized){skipMiniClick=true;setTimeout(()=>{skipMiniClick=false},80)}drag=null});
+    renderVMs();renderTargets(true);update();
+  }
+  function clamp(){if(!host)return;const r=host.getBoundingClientRect();host.style.left=Math.max(0,Math.min(r.left,innerWidth-r.width))+'px';host.style.top=Math.max(0,Math.min(r.top,innerHeight-Math.min(r.height,45)))+'px'}
+  function open(){shown=true;mount();if(host){host.hidden=false;clamp();update()}}
+  function dispose(){if(disposed)return;resetSession();stopBindTrap();disposed=true;clearInterval(scanner);ac.abort();host?.remove();delete W[KEY];}
+  W[KEY]={open,dispose,rescan:discover,attachVM(candidate){return addVM(candidate,'手动接入')}};
+  on(document,'keydown',e=>{if(e.ctrlKey&&e.altKey&&String(e.key).toLowerCase()==='m'){e.preventDefault();open()}});
+  on(window,'resize',clamp);on(window,'pagehide',dispose);on(window,'blur',releaseKeys);
+  on(document,'fullscreenchange',()=>{if(host)(document.fullscreenElement||document.documentElement).appendChild(host)});
+  try{if(typeof GM_registerMenuCommand==='function'){GM_registerMenuCommand('打开Scratch作品审计台',open);GM_registerMenuCommand('重新检测VM',()=>{open();discover()});GM_registerMenuCommand('增强VM检测15秒',()=>{open();startBindTrap()})}}catch{}
+  if(knownHost)open();
+  const scanner=setInterval(()=>{
+    if(disposed)return;
+    try{
+      if(!host&&shown)mount();
+      if(runtime&&getStage(runtime)!==projectStage)changeProject();
+      if((knownHost||shown||selectedVM)&&Date.now()-lastDiscovery>(selectedVM?10000:2000))discover();
+      update();
+    }catch(e){announce(`检查失败：${e.message}`)}
+  },500);
+  if(knownHost)discover();
+})();
