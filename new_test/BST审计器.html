@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="BST 审计器社区版：运行在 ccw.site 作品页面上的油猴面板，查看角色、变量、云数据与广播，支持运行 JavaScript。">
+<title>BST 审计器 · 社区版</title>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@300;400;500&display=swap">
+<style>
+:root{
+  --bg:#070d16;
+  --bg-2:#0b1524;
+  --glass:rgba(18,40,59,.55);
+  --glass-2:rgba(24,47,70,.45);
+  --edge:rgba(172,205,235,.22);
+  --edge-hi:rgba(155,210,255,.75);
+  --text:#e8f2ff;
+  --text-2:#a7bfd4;
+  --text-3:#7190ac;
+  --cyan:#acd9ff;
+  --blue:#8acaff;
+  --deep:#10253a;
+  --warn:#ffc681;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei",-apple-system,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --r:16px;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:16px;line-height:1.75;
+  -webkit-font-smoothing:antialiased;
+  background-image:
+    linear-gradient(rgba(140,170,196,.055) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(140,170,196,.055) 1px,transparent 1px),
+    radial-gradient(900px 520px at 85% -12%,rgba(47,107,237,.3),transparent 65%),
+    radial-gradient(620px 420px at 0% 18%,rgba(117,197,255,.09),transparent 70%);
+  background-size:56px 56px,56px 56px,auto,auto;
+  background-attachment:fixed;
+}
+a{color:inherit;text-decoration:none}
+::selection{background:rgba(138,202,255,.35)}
+.shell{max-width:1180px;margin:0 auto;padding:0 32px}
+
+/* ===== 顶栏 ===== */
+.header{
+  position:sticky;top:0;z-index:50;border-bottom:1px solid var(--edge);
+  background:rgba(7,13,22,.78);-webkit-backdrop-filter:blur(16px) saturate(140%);backdrop-filter:blur(16px) saturate(140%);
+}
+.header .shell{display:flex;align-items:center;gap:32px;padding-top:13px;padding-bottom:13px}
+.brand{display:inline-flex;align-items:center;gap:12px;flex:0 0 auto}
+.brand .mark{font-family:var(--mono);font-size:22px;font-weight:500;font-style:italic;letter-spacing:-2px;color:var(--cyan)}
+.brand .sub{display:block;font-family:var(--mono);font-size:9px;letter-spacing:.26em;color:var(--text-3);line-height:1.3}
+.brand b{display:block;font-size:14px;font-weight:500;line-height:1.3;color:var(--text)}
+.header nav{display:flex;gap:28px;margin-left:auto;font-size:14px;color:var(--text-2)}
+.header nav a{position:relative;padding:4px 0;transition:color .18s}
+.header nav a:hover{color:var(--cyan)}
+.header nav a::after{content:"";position:absolute;left:0;bottom:-1px;width:0;height:1px;background:var(--cyan);box-shadow:0 0 8px var(--blue);transition:width .22s}
+.header nav a:hover::after{width:100%}
+.btn{
+  display:inline-flex;align-items:center;gap:8px;padding:10px 20px;border-radius:10px;
+  border:1px solid var(--edge);font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap;
+  background:var(--glass);color:var(--text);
+  transition:transform .18s,border-color .18s,box-shadow .18s,background .18s;
+}
+.btn:hover{transform:translateY(-1px);border-color:var(--edge-hi);box-shadow:0 0 18px rgba(138,202,255,.22)}
+.btn.solid{background:var(--cyan);border-color:var(--cyan);color:var(--deep)}
+.btn.solid:hover{background:#c6e6ff;box-shadow:0 0 26px rgba(172,217,255,.45)}
+.btn.ghost{background:transparent}
+
+section{padding:0 0 100px}
+.eyebrow{
+  display:inline-flex;align-items:center;gap:10px;margin:0 0 20px;
+  font-family:var(--mono);font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--text-3);
+}
+.eyebrow::before{content:"";width:22px;height:1px;background:var(--blue);box-shadow:0 0 6px var(--blue)}
+h1{margin:0;font-size:clamp(34px,4.2vw,60px);line-height:1.14;letter-spacing:-.02em;font-weight:700}
+h1 em{font-style:italic;font-weight:300;color:var(--cyan);white-space:nowrap;text-shadow:0 0 28px rgba(138,202,255,.5)}
+.intro{margin:24px 0 0;color:var(--text-2);font-size:16px;font-weight:300;max-width:44ch}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:56px;align-items:center;padding-top:84px;padding-bottom:92px}
+.hero-actions{display:flex;align-items:center;gap:14px;margin-top:36px;flex-wrap:wrap}
+.hero-meta{display:flex;gap:0;margin-top:48px;border-top:1px solid var(--edge);flex-wrap:wrap}
+.hm{padding:18px 32px 0 0;margin-right:32px;border-right:1px solid var(--edge)}
+.hm:last-child{border-right:0;margin-right:0}
+.hm b{display:block;font-family:var(--mono);font-size:30px;font-weight:400;line-height:1.2;color:var(--cyan);letter-spacing:-.02em}
+.hm span{font-size:12px;color:var(--text-3)}
+
+/* ===== 面板预览（保留） ===== */
+.panel-wrap{position:relative}
+.panel-wrap::before{
+  content:"";position:absolute;inset:-8% -6%;z-index:0;border-radius:40px;
+  background:radial-gradient(closest-side,rgba(117,197,255,.22),transparent 72%);filter:blur(10px);
+}
+.panel-art{
+  position:relative;z-index:1;
+  background:linear-gradient(135deg,rgba(7,19,34,.35),rgba(9,26,48,.2)),linear-gradient(150deg,#162b42,#0a1728);
+  border:1px solid rgba(215,239,255,.42);border-radius:22px;overflow:hidden;color:var(--text);
+  box-shadow:0 40px 90px -36px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.1);
+}
+.pa-bar{height:52px;display:flex;align-items:center;gap:14px;padding:0 18px;border-bottom:1px solid rgba(102,157,199,.3);background:repeating-linear-gradient(120deg,transparent 0 12px,rgba(141,191,229,.1) 12px 14px)}
+.pa-dot{width:9px;height:9px;border-radius:50%;background:#7aa2c5;box-shadow:0 0 10px #75c5ff;animation:pulse 2.6s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 20px #75c5ff}}
+.pa-state{font-family:var(--mono);font-size:11px;letter-spacing:3px;color:#b9d4ea}
+.pa-min{margin-left:auto;width:30px;height:26px;border-radius:8px;border:1px solid rgba(124,172,203,.45);background:#1a3046;color:#d6edff;font-size:18px;line-height:1;display:grid;place-items:center}
+.pa-body{margin:14px;padding:26px 24px 22px;border:1px solid rgba(215,239,255,.28);border-radius:16px;background:rgba(9,23,40,.55);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.pa-brand{font-size:74px;font-weight:200;font-style:italic;letter-spacing:-7px;line-height:1.1;color:#d6ecff}
+.pa-brand span{font-size:17px;letter-spacing:0;font-style:normal;margin-left:14px;color:#88b6d7;font-weight:400}
+.pa-body h2{margin:12px 0 4px;font-size:22px;font-weight:500;color:#f4f9ff}
+.pa-body>p{margin:0;color:#9fb6cb;font-size:13.5px}
+.pa-login{display:flex;gap:10px;margin-top:22px}
+.pa-input{flex:1;border:1px solid #496881;border-radius:10px;background:#081421;padding:11px 12px;font-size:13px;color:#c8e6ff}
+.pa-btn{background:#acd9ff;color:#10253a;border-radius:10px;padding:0 18px;font-size:13px;font-weight:500;display:grid;place-items:center}
+.pa-label{font-family:var(--mono);font-size:10px;letter-spacing:3px;color:#8caac4;margin:24px 0 10px}
+.pa-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.pa-tile{border:1px solid rgba(172,205,235,.5);background:rgba(24,47,70,.6);border-radius:12px;padding:12px 6px;text-align:center;font-size:15px;font-weight:600;color:#eff8ff}
+.pa-tile.off{opacity:.4;font-weight:400}
+.pa-tile.on{border-color:#9bd2ff;background:#2a4d70;box-shadow:inset 0 0 16px rgba(138,202,255,.18)}
+.pa-foot{display:flex;justify-content:space-between;margin-top:22px;font-size:11px;color:#7190ac;font-family:var(--mono)}
+
+/* ===== 区块标题 ===== */
+.section-heading{display:grid;grid-template-columns:1fr auto;align-items:end;gap:24px;padding-bottom:28px;margin-bottom:30px;border-bottom:1px solid var(--edge)}
+.section-heading h2{margin:0;font-size:clamp(26px,2.8vw,36px);letter-spacing:-.015em;font-weight:700}
+.note{font-family:var(--mono);font-size:10px;letter-spacing:.18em;color:var(--text-3);white-space:nowrap}
+
+/* ===== 模块 ===== */
+.mods{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.mod{
+  position:relative;overflow:hidden;
+  padding:24px 22px 20px;border:1px solid var(--edge);border-radius:var(--r);
+  background:linear-gradient(160deg,var(--glass),rgba(11,21,36,.5));
+  display:flex;flex-direction:column;gap:10px;min-height:184px;
+  transition:transform .22s,border-color .22s,box-shadow .22s;
+}
+.mod::after{content:"";position:absolute;left:0;top:0;width:100%;height:2px;background:linear-gradient(90deg,var(--blue),transparent 70%);opacity:0;transition:opacity .22s}
+.mod:hover{transform:translateY(-4px);border-color:var(--edge-hi);box-shadow:0 20px 50px -24px rgba(0,0,0,.9),0 0 30px -12px rgba(138,202,255,.4)}
+.mod:hover::after{opacity:1}
+.mod.off{border-style:dashed;background:rgba(11,21,36,.3)}
+.mod.off::after{display:none}
+.mod-top{display:flex;align-items:center;gap:12px}
+.mod-icon{
+  display:grid;place-items:center;width:36px;height:36px;border-radius:10px;flex:0 0 auto;
+  border:1px solid var(--edge);background:rgba(8,20,33,.7);
+  font-family:var(--mono);font-size:12px;color:var(--cyan);
+}
+.mod.off .mod-icon{color:var(--text-3)}
+.mod h3{margin:0;font-size:17px;font-weight:500}
+.tag{margin-left:auto;font-family:var(--mono);font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--text-3)}
+.tag.ok{color:var(--cyan)}
+.tag.ok::before{content:"●";margin-right:6px;font-size:7px;color:var(--blue);vertical-align:2px}
+.mod p{margin:0;font-size:13.5px;line-height:1.75;color:var(--text-2);font-weight:300;flex:1}
+.mod.off p{color:var(--text-3)}
+
+/* ===== 提示条 ===== */
+.notice{
+  display:flex;align-items:center;gap:18px;margin-top:30px;padding:22px 24px;flex-wrap:wrap;
+  border:1px solid var(--edge);border-left:2px solid var(--blue);border-radius:var(--r);
+  background:linear-gradient(90deg,rgba(47,107,237,.14),rgba(11,21,36,.4) 60%);
+}
+.notice .ic{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;border:1px solid var(--edge-hi);color:var(--cyan);font-size:16px;flex:0 0 auto;background:rgba(8,20,33,.6)}
+.notice div{flex:1;min-width:220px}
+.notice strong{display:block;font-size:14.5px;font-weight:500}
+.notice p{margin:2px 0 0;font-size:12.5px;color:var(--text-3)}
+
+/* ===== 安装 / FAQ ===== */
+.two{display:grid;grid-template-columns:.8fr 1.2fr;gap:64px;align-items:start}
+.two h2{margin:0;font-size:clamp(26px,2.8vw,36px);line-height:1.28;letter-spacing:-.015em;font-weight:700}
+.two>div>p{margin:18px 0 0;color:var(--text-2);font-size:15px;font-weight:300;max-width:36ch}
+.pill{display:inline-block;margin-top:28px;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--cyan);border:1px solid var(--edge);border-radius:999px;padding:6px 14px;background:rgba(8,20,33,.6)}
+.steps{position:relative;display:flex;flex-direction:column}
+.steps::before{content:"";position:absolute;left:17px;top:22px;bottom:22px;width:1px;background:linear-gradient(180deg,var(--edge-hi),var(--edge) 60%,transparent)}
+details{position:relative;padding:14px 0 14px 56px}
+summary{display:flex;align-items:center;gap:14px;cursor:pointer;list-style:none;font-size:16px;font-weight:500;color:var(--text)}
+summary::-webkit-details-marker{display:none}
+summary::before{
+  content:attr(data-n);position:absolute;left:0;top:12px;z-index:1;
+  display:grid;place-items:center;width:35px;height:35px;border-radius:50%;
+  border:1px solid var(--edge);background:var(--bg-2);
+  font-family:var(--mono);font-size:11px;color:var(--cyan);transition:.2s;
+}
+details[open] summary::before{border-color:var(--cyan);box-shadow:0 0 16px rgba(138,202,255,.4)}
+summary::after{content:"+";margin-left:auto;color:var(--text-3);font-weight:300;font-size:20px;line-height:1;transition:transform .2s}
+details[open] summary::after{content:"–";transform:rotate(180deg)}
+details p{margin:10px 0 0;font-size:14px;font-weight:300;line-height:1.8;color:var(--text-2)}
+code{font-family:var(--mono);font-size:12px;color:var(--cyan);background:rgba(138,202,255,.09);border:1px solid var(--edge);border-radius:6px;padding:1px 7px}
+summary:hover{color:var(--cyan)}
+.dl-inline{margin-top:10px;padding:9px 18px;font-size:13.5px;background:var(--cyan);border-color:var(--cyan);color:var(--deep)}
+.dl-inline:hover{background:#c6e6ff;box-shadow:0 0 26px rgba(172,217,255,.45)}
+
+/* ===== 关于 ===== */
+.about{
+  position:relative;overflow:hidden;padding:52px 52px;border:1px solid var(--edge);border-radius:24px;
+  background:linear-gradient(120deg,rgba(47,107,237,.2),rgba(11,21,36,.7) 55%);
+}
+.about::after{content:"";position:absolute;right:-60px;top:-80px;width:320px;height:320px;border-radius:50%;border:1px solid rgba(138,202,255,.25);box-shadow:0 0 0 40px rgba(138,202,255,.04),0 0 0 90px rgba(138,202,255,.025)}
+.about .eyebrow{color:var(--text-3)}
+.about h2{margin:0;font-size:clamp(24px,2.8vw,34px);letter-spacing:-.015em;max-width:18ch}
+.about h2 i{font-style:italic;font-weight:300;color:var(--cyan)}
+.about p{margin:16px 0 0;color:var(--text-2);font-size:14.5px;font-weight:300;line-height:1.85;max-width:56ch}
+.about .sig{margin-top:30px;font-family:var(--mono);font-size:11px;letter-spacing:.2em;color:var(--text-3)}
+
+/* ===== 页脚 ===== */
+footer{border-top:1px solid var(--edge);padding:28px 0}
+footer .shell{display:flex;align-items:center;gap:20px;flex-wrap:wrap;font-size:12.5px;color:var(--text-3)}
+footer .brand .mark{font-size:18px}
+footer p{margin:0;font-family:var(--mono);letter-spacing:.08em}
+footer a:last-child{margin-left:auto;color:var(--text-2);transition:color .18s}
+footer a:last-child:hover{color:var(--cyan)}
+
+@media(max-width:1020px){
+  .hero{grid-template-columns:1fr;gap:48px;padding-top:56px;padding-bottom:68px}
+  .mods{grid-template-columns:repeat(2,1fr)}
+  .two{grid-template-columns:1fr;gap:36px}
+  .header nav{display:none}
+}
+@media(max-width:680px){
+  .shell{padding:0 20px}
+  .mods{grid-template-columns:1fr}
+  .section-heading{grid-template-columns:1fr}
+  .hm{padding-right:18px;margin-right:18px}
+  .pa-brand{font-size:56px}
+  .about{padding:36px 28px}
+}
+@media(prefers-reduced-motion:reduce){.pa-dot{animation:none}}
+main,footer{position:relative;z-index:1}
+#particles{position:fixed;inset:0;z-index:0;pointer-events:none}
+</style>
+</head>
+<body>
+<header class="header">
+  <div class="shell">
+    <a class="brand" href="#top">
+      <span class="mark">BST</span>
+      <span><b>BST 审计器</b><span class="sub">COMMUNITY EDITION</span></span>
+    </a>
+    <nav aria-label="主导航">
+      <a href="#modules">功能模块</a>
+      <a href="#install">安装步骤</a>
+      <a href="#faq">常见问题</a>
+    </nav>
+    <a class="btn ghost" href="#install">如何安装</a>
+    <a class="btn solid" href="https://lantian-zip.github.io/zytt_safety_tools/tools/BST.user.js" target="_blank" rel="noopener">下载脚本 ↓</a>
+  </div>
+</header>
+
+<main id="top">
+  <!-- ===== 首屏 ===== -->
+  <section class="hero shell">
+    <div>
+      <p class="eyebrow">Tampermonkey · ccw.site</p>
+      <h1>作品里发生了什么，<br>打开面板<em>就看得见</em>。</h1>
+      <p class="intro">BST 审计器是一个装在油猴里的浮动面板。打开作品页面，它自动寻找运行中的 VM，把角色、变量、云数据和广播摆到你面前。</p>
+      <div class="hero-actions">
+        <a class="btn solid" href="https://lantian-zip.github.io/zytt_safety_tools/tools/BST.user.js" target="_blank" rel="noopener">下载 BST.user.js ↓</a>
+        <a class="btn" href="#install">安装步骤</a>
+        <a class="btn ghost" href="#modules">先看看能做什么</a>
+      </div>
+      <div class="hero-meta">
+        <div class="hm"><b>09</b><span>个功能入口</span></div>
+        <div class="hm"><b>1.0.0</b><span>社区版</span></div>
+        <div class="hm"><b>5</b><span>个模块已接入</span></div>
+      </div>
+    </div>
+
+    <div class="panel-wrap" aria-label="BST 审计器面板预览">
+      <div class="panel-art">
+        <div class="pa-bar"><span class="pa-dot"></span><span class="pa-state">READY</span><span class="pa-min">−</span></div>
+        <div class="pa-body">
+          <div class="pa-brand">BST<span>Project</span></div>
+          <h2>BST 审计器</h2>
+          <p>现在登入，纵享丝滑</p>
+          <div class="pa-login"><span class="pa-input">••••••••••</span><span class="pa-btn">确认</span></div>
+          <p class="pa-label">MODULES</p>
+          <div class="pa-grid">
+            <span class="pa-tile on">角色</span>
+            <span class="pa-tile on">云数据</span>
+            <span class="pa-tile on">广播</span>
+            <span class="pa-tile off">成就＆排行</span>
+            <span class="pa-tile on">经济合约</span>
+            <span class="pa-tile off">插件</span>
+            <span class="pa-tile on">JS脚本</span>
+            <span class="pa-tile off">MMO</span>
+            <span class="pa-tile off">评论</span>
+          </div>
+          <div class="pa-foot"><span>BST · CCW · ZYTT</span><span>by 蓝天_zip</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 模块 ===== -->
+  <section id="modules" class="shell">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Modules</p>
+        <h2>九个入口，各管一摊。</h2>
+      </div>
+      <span class="note">实线已接入 / 虚线待开放</span>
+    </div>
+
+    <div class="mods">
+      <article class="mod">
+        <div class="mod-top"><span class="mod-icon">01</span><h3>角色</h3><span class="tag ok">已接入</span></div>
+        <p>列出作品里的全部角色，切换造型、显示或隐藏；可以导入 .sprite3 文件插入新角色，并查看与改写角色的普通变量和列表。</p>
+      </article>
+      <article class="mod">
+        <div class="mod-top"><span class="mod-icon">02</span><h3>云数据</h3><span class="tag ok">已接入</span></div>
+        <p>自动扫描作品使用的数据键，区分用户域与作品域。读取当前值，提交修改后再回读一次，确认结果是否一致。</p>
+      </article>
+      <article class="mod">
+        <div class="mod-top"><span class="mod-icon">03</span><h3>广播</h3><span class="tag ok">已接入</span></div>
+        <p>收集作品内已有的广播名称，选择后发送一次，触发对应的「当接收到广播」脚本，并显示启动了几个接收脚本。</p>
+      </article>
+      <article class="mod">
+        <div class="mod-top"><span class="mod-icon">04</span><h3>JS脚本</h3><span class="tag ok">已接入</span></div>
+        <p>在当前网页里运行一段 JavaScript，可以直接使用已检测到的 vm。支持 await 与 return，结果以 JSON 形式返回。</p>
+      </article>
+      <article class="mod">
+        <div class="mod-top"><span class="mod-icon">05</span><h3>经济合约</h3><span class="tag ok">已接入</span></div>
+        <p>按积木类型扫描作品里与合约、经济相关的积木，逐条列出所在角色、积木名称和参数，方便对照检查。</p>
+      </article>
+      <article class="mod off">
+        <div class="mod-top"><span class="mod-icon">06</span><h3>成就＆排行</h3><span class="tag">待开放</span></div>
+        <p>入口已经留在菜单里，当前版本尚未接入。</p>
+      </article>
+      <article class="mod off">
+        <div class="mod-top"><span class="mod-icon">07</span><h3>插件</h3><span class="tag">待开放</span></div>
+        <p>入口已经留在菜单里，当前版本尚未接入。</p>
+      </article>
+      <article class="mod off">
+        <div class="mod-top"><span class="mod-icon">08</span><h3>MMO</h3><span class="tag">待开放</span></div>
+        <p>入口已经留在菜单里，当前版本尚未接入。</p>
+      </article>
+      <article class="mod off">
+        <div class="mod-top"><span class="mod-icon">09</span><h3>评论</h3><span class="tag">待开放</span></div>
+        <p>入口已经留在菜单里，当前版本尚未接入。</p>
+      </article>
+    </div>
+
+    <div class="notice">
+      <span class="ic">✓</span>
+      <div>
+        <strong>连不上的时候，面板会告诉你原因。</strong>
+        <p>脚本会逐个检查页面和内嵌框架里的 VM 引用，并把检查结果写在面板上：是还在加载，还是遇到了读不到的跨域框架。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 安装 ===== -->
+  <section id="install" class="shell">
+    <div class="two">
+      <div>
+        <p class="eyebrow">Get started</p>
+        <h2>四步，<br>把面板装进浏览器。</h2>
+        <p>只需要一个支持油猴脚本的浏览器扩展。装好之后，打开作品页面就能用。</p>
+        <span class="pill">Tampermonkey · Violentmonkey</span>
+      </div>
+      <div class="steps">
+        <details open>
+          <summary data-n="01">安装脚本管理扩展</summary>
+          <p>在浏览器的扩展商店里安装 Tampermonkey 或 Violentmonkey。安装后浏览器右上角会出现扩展图标，表示可以安装用户脚本。</p>
+        </details>
+        <details>
+          <summary data-n="02">导入 BST 审计器脚本</summary>
+          <p>点击下面的按钮下载脚本，浏览器里的脚本管理扩展会自动弹出安装页，确认后即可完成导入。脚本只匹配 <code>ccw.site</code> 及其子域名，不会在其他网站上运行。</p>
+          <p><a class="btn dl-inline" href="https://lantian-zip.github.io/zytt_safety_tools/tools/BST.user.js" target="_blank" rel="noopener">下载 BST.user.js ↓</a></p>
+        </details>
+        <details>
+          <summary data-n="03">打开作品，输入密钥</summary>
+          <p>进入任意作品的播放页面，左上角会出现审计面板。输入密钥并确认，状态灯从 WAITING 变为 READY 后，就可以进入「审计」菜单。勾选「记住密钥」可以在当前浏览器里免去重复输入。</p>
+        </details>
+        <details>
+          <summary data-n="04">选择模块开始查看</summary>
+          <p>在审计菜单里选择角色、云数据、广播、JS脚本或经济合约。如果作品还在加载，稍等片刻再点「连接 / 刷新」重新检测。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== FAQ ===== -->
+  <section id="faq" class="shell">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">FAQ</p>
+        <h2>几个常被问到的问题。</h2>
+      </div>
+    </div>
+    <div class="steps">
+      <details open>
+        <summary data-n="Q1">面板显示「未发现公开 VM 引用」怎么办？</summary>
+        <p>这表示脚本在当前能访问的页面和框架里没有找到运行中的作品。可以直接打开作品的播放器页面再试，或在作品加载完成后点击「连接 / 刷新」。</p>
+      </details>
+      <details>
+        <summary data-n="Q2">为什么云数据里有的键扫不出来？</summary>
+        <p>扫描只识别数据键名是固定文本的积木。键名由其他积木在运行时计算的情况，会被单独计数为「动态参数」，需要手动输入键名。</p>
+      </details>
+      <details>
+        <summary data-n="Q3">修改变量后又被改回去了？</summary>
+        <p>面板只写入一次，作品自己的脚本仍在运行，可能随后把这个值覆盖掉。写入前可以先暂停作品，或在合适的时机操作。</p>
+      </details>
+      <details>
+        <summary data-n="Q4">密钥存在哪里？</summary>
+        <p>只有勾选「在此浏览器记住密钥」时，密钥才会保存在脚本管理扩展的本地存储里。取消勾选会立即清除。</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- ===== 关于 ===== -->
+  <section class="shell">
+    <div class="about">
+      <p class="eyebrow">Made by 蓝天_zip</p>
+      <h2>先<i>看得见</i>，再谈改得动。</h2>
+      <p>BST 审计器把作品运行时的角色、变量、云数据和广播整理成一张面板。看清结构之后，再决定下一步要做什么。</p>
+      <p class="sig">BST · CCW · ZYTT — by 蓝天_zip</p>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="shell">
+    <a class="brand" href="#top"><span class="mark">BST</span></a>
+    <p>BST 审计器社区版 v1.0.0</p>
+    <a href="#top">回到顶部 ↑</a>
+  </div>
+</footer>
+
+<canvas id="particles" aria-hidden="true"></canvas>
+<script>
+/* 背景：缓慢漂浮的粒子，彼此靠近时连出细线，鼠标经过时轻轻避让 */
+(function () {
+  var canvas = document.getElementById('particles');
+  var ctx = canvas.getContext('2d');
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var pts = [], W = 0, H = 0, mouse = { x: -9999, y: -9999 };
+  var DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  function size() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    var n = Math.min(110, Math.round(W * H / 16000));
+    pts = [];
+    for (var i = 0; i < n; i++) {
+      pts.push({
+        x: Math.random() * W, y: Math.random() * H,
+        vx: (Math.random() - .5) * .28, vy: (Math.random() - .5) * .28,
+        r: Math.random() * 1.5 + .6
+      });
+    }
+  }
+
+  function frame() {
+    ctx.clearRect(0, 0, W, H);
+    for (var i = 0; i < pts.length; i++) {
+      var p = pts[i];
+      var dx = p.x - mouse.x, dy = p.y - mouse.y;
+      var d2 = dx * dx + dy * dy;
+      if (d2 < 16900 && d2 > 1) {            /* 鼠标 130px 内轻推 */
+        var d = Math.sqrt(d2), f = (130 - d) / 130 * .045;
+        p.vx += dx / d * f; p.vy += dy / d * f;
+      }
+      p.vx *= .995; p.vy *= .995;             /* 回到慢速 */
+      if (Math.abs(p.vx) < .05) p.vx += (Math.random() - .5) * .02;
+      if (Math.abs(p.vy) < .05) p.vy += (Math.random() - .5) * .02;
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < -10) p.x = W + 10; if (p.x > W + 10) p.x = -10;
+      if (p.y < -10) p.y = H + 10; if (p.y > H + 10) p.y = -10;
+
+      for (var j = i + 1; j < pts.length; j++) {
+        var q = pts[j], ax = p.x - q.x, ay = p.y - q.y, ad = ax * ax + ay * ay;
+        if (ad < 12100) {
+          ctx.strokeStyle = 'rgba(138,202,255,' + ((1 - ad / 12100) * .16).toFixed(3) + ')';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+        }
+      }
+      ctx.fillStyle = 'rgba(172,217,255,' + (.25 + p.r / 3).toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.2832); ctx.fill();
+    }
+    if (!reduce) requestAnimationFrame(frame);
+  }
+
+  size();
+  window.addEventListener('resize', size);
+  window.addEventListener('pointermove', function (e) { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
+  window.addEventListener('pointerleave', function () { mouse.x = -9999; mouse.y = -9999; });
+  if (reduce) frame(); else requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
