@@ -1,0 +1,515 @@
+// ==UserScript==
+// @name         BST 审计器
+// @namespace    lantian.bsl
+// @version      1.0.0
+// @description  VM 连接、普通变量审计与编辑，草图登录界面与圆形 Z 悬浮窗
+// @author       蓝天_zip
+// @match        https://ccw.site/*
+// @match        https://*.ccw.site/*
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @grant        unsafeWindow
+// @grant        GM_xmlhttpRequest
+// @connect      lantian-zip.github.io
+// @run-at       document-start
+// @noframes
+// ==/UserScript==
+(()=>{'use strict';
+const CONFIG={keyUrl:'https://lantian-zip.github.io/BLS/key.txt',qq:''};
+const page=typeof unsafeWindow==='undefined'?window:unsafeWindow;
+const _0xa403 = new WeakMap();
+let _0xa402 = '';
+function _0xa401() {
+  const pending = [page];
+  let accessible = 0, restricted = 0, loading = false, empty = null;
+  while (pending.length && accessible + restricted < 64) {
+    const frame = pending.shift();
+    let doc;
+    try { doc = frame.document; } catch { restricted++; continue; }
+    if (!doc) continue;
+    accessible++;
+    loading ||= doc.readyState !== 'complete';
+    const candidates = [
+      () => frame.__engine?.vm,
+      () => frame.Scratch?.vm, () => frame.eureka?.vm, () => frame.vm,
+      () => frame.scratchVM, () => frame.__CCW_VM__,
+      () => frame.store?.getState?.()?.scratchGui?.vm,
+      () => {
+        const promise = frame.__CSense_vm_trap;
+        if (!promise || typeof promise.then !== 'function') return null;
+        if (!_0xa403.has(promise)) {
+          _0xa403.set(promise, null);
+          Promise.resolve(promise).then(value => _0xa403.set(promise, value)).catch(()=>{});
+        }
+        return _0xa403.get(promise);
+      }
+    ];
+    for (const read of candidates) {
+      try {
+        const candidate = read();
+        if (!Array.isArray(candidate?.runtime?.targets)) continue;
+        if (candidate.runtime.targets.length) return candidate;
+        empty ??= candidate;
+      } catch {}
+    }
+    for (let i=0; i<frame.frames.length && pending.length<64; i++) pending.push(frame.frames[i]);
+  }
+  _0xa402 = (loading ? '页面仍在加载。' : '未发现公开 VM 引用。') +
+    ' 已检查 '+accessible+' 个可访问页面。'+(restricted ? '有 '+restricted+' 个跨域框架无法读取，可直接打开作品播放器页面重试。' : '');
+  return empty;
+}
+function find(){return _0xa401()}
+let attempts = 0;
+if (!_0xa401()?.runtime.targets.length) {
+  const timer = setInterval(()=>{
+    if (_0xa401()?.runtime.targets.length || ++attempts >= 120) clearInterval(timer);
+  },500);
+}
+function mount(){
+if(document.getElementById('bsl-audit-host'))return;
+const host=document.createElement('div');host.id='bsl-audit-host';document.documentElement.append(host);const root=host.attachShadow({mode:'open'});
+root.innerHTML=`<style>
+:host{all:initial;font-family:Arial,'Microsoft YaHei',sans-serif;color:#e8f2ff}*{box-sizing:border-box}button,input,select,textarea{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #8acaff;outline-offset:3px}[hidden]{display:none!important}.panel{position:fixed;z-index:2147483646;left:30px;top:60px;width:500px;max-width:calc(100vw - 20px);background:linear-gradient(135deg,#13263b,#09131f);border:1px solid #6e9dbb66;border-radius:22px;box-shadow:0 24px 80px #0007;overflow:hidden}.bar{height:58px;display:flex;align-items:center;border-bottom:1px solid #669dc744;touch-action:none;cursor:grab;user-select:none}.status{padding:0 20px;font-size:13px;letter-spacing:2px;white-space:nowrap}.dot{display:inline-block;width:9px;height:9px;background:#7aa2c5;border-radius:50%;margin-right:9px}.stripe{height:100%;flex:1;background:repeating-linear-gradient(120deg,transparent 0 12px,#8dbfe51b 12px 14px)}.min{margin:0 16px;background:#1a3046;border:1px solid #7caccb66;color:#d6edff;border-radius:9px;width:32px;height:30px;font-size:22px}.body{padding:30px;max-height:calc(100dvh - 155px);overflow:auto}.brand{font-size:80px;font-weight:200;font-style:italic;letter-spacing:-7px;line-height:1.15;color:#d6ecff}.brand span{font-size:20px;letter-spacing:0;font-style:normal;margin-left:18px;color:#88b6d7}.label{font-size:12px;letter-spacing:4px;color:#8caac4;margin-top:16px}h2{font-size:24px;margin:9px 0 12px}p{color:#9fb6cb;line-height:1.7;font-size:14px}.login-row{display:flex;gap:10px;margin-top:25px}input,select,textarea{background:#081421;color:#e5f4ff;border:1px solid #496881;border-radius:10px;padding:12px;min-width:0}input{width:100%}button.action{background:#acd9ff;color:#10253a;border:0;border-radius:10px;padding:11px 18px;white-space:nowrap}label.remember{display:flex;gap:9px;align-items:center;margin-top:16px;font-size:13px;color:#a7bfd4}.remember input{width:16px;height:16px;accent-color:#8dccff}.group{margin-top:32px;font-size:13px;color:#85a2bc}.foot{font-size:11px;color:#7190ac;display:flex;justify-content:space-between;margin-top:30px;gap:10px}.message{font-size:12px;min-height:20px;margin-top:12px;color:#ffc681}.orb{position:fixed;z-index:2147483647;left:28px;top:120px;width:60px;height:60px;border:1px solid #a4d7ff88;border-radius:50%;background:radial-gradient(circle at 30% 20%,#254766,#0b1727);color:#d7efff;font-size:28px;font-style:italic;font-weight:bold;touch-action:none;box-shadow:0 0 14px #75c5ff33,inset 0 0 12px #87cdff11;animation:glow 3s ease-in-out infinite}@keyframes glow{50%{box-shadow:0 0 22px #75c5ff55,inset 0 0 14px #87cdff22}}.tools{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}.tools button{padding:9px 12px}.rows{max-height:240px;overflow:auto;margin-top:15px}.row{display:block;width:100%;text-align:left;background:#12283b;border:1px solid #294b65;color:#c8e6ff;padding:10px;border-radius:8px;margin-bottom:7px;white-space:pre-wrap;word-break:break-word;font-size:13px}.row.selected{border-color:#9bd2ff}.editor{margin-top:18px}textarea{width:100%;height:90px;resize:vertical}small{display:block;color:#87a8c4;line-height:1.6;font-size:12px}select{width:100%}@media(max-width:540px){.body{padding:22px}.brand{font-size:65px}.panel{left:10px;top:20px}}@media(prefers-reduced-motion:reduce){.orb{animation:none}}
+
+@keyframes panelIn{from{opacity:0;transform:translateY(9px) scale(.97)}to{opacity:1;transform:none}}
+@keyframes sectionIn{from{opacity:0;transform:translateX(7px)}to{opacity:1;transform:none}}
+@keyframes orbIn{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:no-preference){
+.panel:not([hidden]){animation:panelIn .23s cubic-bezier(.2,.8,.2,1)}
+#login:not([hidden]),#audit:not([hidden]),.editor:not([hidden]){animation:sectionIn .22s ease-out}
+.orb:not([hidden]){animation:orbIn .2s ease-out,glow 3s ease-in-out infinite}
+.action,.min,.row{transition:background-color .15s,box-shadow .15s,transform .15s}
+.action:hover,.min:hover{box-shadow:0 0 12px #8dccff38;transform:translateY(-1px)}
+.action:active,.min:active{transform:scale(.97)}
+.row:hover{background-color:#193650}
+}
+
+.panel {
+  width: 680px;
+  background: linear-gradient(115deg,rgba(7,19,34,.28),rgba(9,26,48,.14)), url('https://m.ccw.site/works-covers/cjcmtpmxi24vfhm8p.png') center / cover no-repeat, #162b42;
+  border-color: rgba(215,239,255,.48);
+}
+.bar,.body {
+  background-color: rgba(11,25,43,.72);
+}
+.body {
+  margin: clamp(8px,2vw,20px);
+  padding: clamp(20px,4vw,38px);
+  border: 1px solid rgba(215,239,255,.34);
+  border-radius: 17px;
+  max-height: calc(100dvh - 174px);
+}
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .bar,.body {
+    background-color: rgba(9,23,40,.54);
+    -webkit-backdrop-filter: blur(10px) saturate(125%);
+    backdrop-filter: blur(10px) saturate(125%);
+  }
+}
+.brand {font-size:clamp(65px,10vw,94px)}
+.foot,.group,small,.brand span {color:#c4d9ed}
+.choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.tile{border:1px solid #accdeb80;background:#182f469c;color:#eff8ff;border-radius:14px;min-height:clamp(72px,12vh,110px);padding:6px;font-size:clamp(14px,2.6vw,21px);font-weight:600}.home .tile{min-height:135px;font-size:28px}.tile:hover,.tile:focus-visible{background:#315979d9}.navbtn{background:transparent;color:#c8e6ff;border:1px solid #849fb966;border-radius:8px;padding:7px 12px}
+.sprites{border:1px solid #7499b766;border-radius:12px;margin:15px 0;padding:14px}.sprites label{display:block;margin:8px 0}.sprites select{margin-top:4px}#cloud label,#broadcast label{display:block;margin:12px 0}#cloud pre,#broadcast pre{white-space:pre-wrap;word-break:break-word;max-height:160px;overflow:auto;font-size:13px;color:#d8eaff}button:disabled{opacity:.55;cursor:wait}</style><section class="panel"><header class="bar"><div class="status"><i class="dot"></i><span id="state">READY</span></div><div class="stripe"></div><button class="min" aria-label="最小化">−</button></header><div class="body"><section id="login"><div class="brand">BST<span>Project</span></div><h2>BST 审计器</h2><p>现在登入，纵享丝滑</p><form><div class="login-row"><input id="key" type="password" placeholder="请输入密钥" aria-label="密钥" autocomplete="off"><button class="action">确认</button></div><label class="remember"><input id="remember" type="checkbox">在此浏览器记住密钥</label></form><div class="group">没有密钥？进群获取<br><span id="qq"></span></div></section><section id="home" hidden><div class="choices home"><button id="openGrid" class="tile">审计</button><button id="explore" class="tile">探索</button></div></section><section id="modules" hidden><h2 tabindex="-1">BST 审计器社区版</h2><div class="choices grid"><button class="tile" data-module="角色">角色</button><button class="tile" data-module="云数据">云数据</button><button class="tile" data-module="广播">广播</button><button class="tile" data-module="成就＆排行">成就＆排行</button><button class="tile" data-module="经济合约">经济合约</button><button class="tile" data-module="插件">插件</button><button class="tile" data-module="JS脚本">JS脚本</button><button class="tile" data-module="MMO">MMO</button><button class="tile" data-module="评论">评论</button></div><button id="toHome" class="navbtn">返回首页</button></section><section id="jsModule" hidden><button id="jsBack" class="navbtn">返回审计菜单</button><h2>运行 JavaScript</h2><small>在当前网页执行，可使用 window、document 和已检测到的 vm（未连接时为 null）。支持 await 和 return。脚本运行在主页面，执行前请确认代码内容。</small><textarea id="jsCode" aria-label="JavaScript 代码" spellcheck="false" placeholder="return { title: document.title, targets: vm?.runtime?.targets?.length };" style="height:220px;margin-top:14px;font-family:monospace"></textarea><div class="tools"><button id="jsRun" class="action">运行一次</button><button id="jsClear" class="navbtn">清空输出</button></div><pre id="jsResult" role="status" style="white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto"></pre></section><section id="cloud" hidden><button class="navbtn" id="cloudBack">返回审计菜单</button><h2>云数据</h2><small id="cloudInfo"></small><div class="tools"><button class="action" id="cloudScan">扫描数据键</button></div><label>已发现的数据键<select id="cloudKeys"></select></label><label>数据域<select id="cloudDb"><option value="user">当前用户 user</option><option value="project">作品 project</option></select></label><label>数据键<input id="cloudKey" placeholder="KEY"></label><div class="tools"><button class="action" id="cloudRead">读取当前值</button></div><label>类型<select id="cloudType"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option></select></label><textarea id="cloudValue" aria-label="云数据值"></textarea><button class="action" id="cloudWrite">提交修改并回读</button><pre id="cloudResult" role="status"></pre></section><section id="broadcast" hidden><button class="navbtn" id="broadcastBack">返回审计菜单</button><h2>作品内广播</h2><div class="tools"><button class="action" id="broadcastScan">刷新广播列表</button></div><select id="broadcastList" aria-label="已有广播"></select><label>广播名称<input id="broadcastName"></label><div class="tools"><button class="action" id="broadcastSend">发送一次</button></div><pre id="broadcastResult" role="status"></pre></section><section id="inspection" hidden><button id="inspectionBack" class="navbtn">返回审计菜单</button><h2 id="inspectionTitle"></h2><button class="action" id="scanBlocks">重新扫描</button><div id="inspectionRows" class="rows"></div></section><section id="audit" hidden><button id="toModules" class="navbtn">返回审计菜单</button><h2>BST 审计工作台</h2><small id="connection">尚未连接作品</small><div class="tools"><button class="action" id="connect">连接 / 刷新</button><button class="action" id="export">导出快照</button></div><fieldset class="sprites"><legend>角色管理</legend><label>角色<select id="sprite"></select></label><label>造型<select id="costume"></select></label><div class="tools"><button class="action" id="visibility"></button><button class="action" id="editSpriteVars">修改变量</button><button class="action" id="importSprite">插入角色</button><input hidden id="spriteFile" type="file" accept=".sprite3"></div></fieldset><label class="remember"><input type="checkbox" id="scopeSprite">仅显示当前角色变量</label><input id="search" placeholder="搜索角色或变量" aria-label="搜索变量"><div class="rows"></div><div class="editor" hidden><small id="selected"></small><select id="type" aria-label="数据类型"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option><option value="list">列表（JSON 数组）</option></select><textarea id="value" aria-label="变量值"></textarea><button class="action" id="write">写入一次</button></div><small>普通变量与列表审计；不自动锁定，不修改云变量。</small></section><div class="message" role="status"></div><footer class="foot"><span>BST · CCW · ZYTT</span><span>by 蓝天_zip</span></footer></div></section><button class="orb" aria-label="展开审计器" hidden>Z</button>`;
+const $=s=>root.querySelector(s),panel=$('.panel'),orb=$('.orb');let vm=null,rows=[],selected=null;
+function msg(s){$('.message').textContent=s}try{localStorage.removeItem('BSL-audit-key-v2')}catch{}
+
+$('#qq').textContent=CONFIG.qq?'QQ：'+CONFIG.qq:'QQ：暂未配置';
+function showView(id){
+  for(const name of ['login','home','modules','audit','inspection','cloud','broadcast','jsModule'])$('#'+name).hidden=name!==id;
+  $('.body').scrollTop=0;
+  msg('');
+  clamp(panel);
+}
+function enter(){showView('home');$('#state').textContent='READY';$('#openGrid').focus()}
+$('#openGrid').onclick=()=>{showView('modules');$('#modules h2').focus()};
+$('#explore').onclick=()=>msg('暂未开放');
+$('#toHome').onclick=enter;
+$('#toModules').onclick=()=>{showView('modules');$('[data-module="角色"]').focus()};
+$('.grid').onclick=event=>{
+  const item=event.target.closest('[data-module]');
+  if(!item)return;
+  if(item.dataset.module==='角色'){showView('audit');connect();return}
+  if(item.dataset.module==='云数据'){showView('cloud');_0xa405();return}
+  if(item.dataset.module==='JS脚本'){showView('jsModule');$('#jsCode').focus();return}
+  if(item.dataset.module==='广播'){showView('broadcast');_0xa408();return}
+  if(item.dataset.module==='经济合约'){
+    $('#inspectionTitle').textContent=item.dataset.module;
+    showView('inspection');
+    _0xa40f();
+    return;
+  }
+  msg(item.dataset.module+'模块尚未接入');
+};
+function _0xa410(){return new Promise((resolve,reject)=>{
+  if(typeof GM_xmlhttpRequest!=='function')return reject(new Error('请在油猴中安装脚本并允许访问密钥域名'));
+  GM_xmlhttpRequest({method:'GET',url:CONFIG.keyUrl+'?t='+Date.now(),anonymous:true,timeout:12000,headers:{'Cache-Control':'no-cache','Pragma':'no-cache'},
+    onload:r=>{if(r.status!==200)return reject(new Error('密钥文件读取失败（HTTP '+r.status+'）'));
+      if(r.finalUrl){try{const u=new URL(r.finalUrl);if(u.origin!=='https://lantian-zip.github.io'||u.pathname!=='/BLS/key.txt')return reject(new Error('密钥地址发生异常跳转'))}catch{return reject(new Error('密钥响应地址无效'))}}
+      const text=String(r.responseText||'').replace(/^\uFEFF/,'');
+      if(text.length>1048576||/<(?:!doctype|html|body)\b/i.test(text))return reject(new Error('密钥文件格式错误或超过 1 MB'));
+      const keys=new Set(text.split(/\r\n|\n|\r/).map(line=>line.trim()).filter(Boolean));
+      if(!keys.size)return reject(new Error('密钥文件中没有有效密钥'));
+      resolve(keys);
+    },onerror:()=>reject(new Error('无法读取远程密钥，请检查网络与油猴域名权限')),ontimeout:()=>reject(new Error('密钥读取超时，请重试')),onabort:()=>reject(new Error('密钥读取已取消'))});
+})}
+const cacheKey='bst.rememberedKey';
+const remember=$('#remember');
+function forgetKey(){
+  try{GM_deleteValue(cacheKey);return true}
+  catch{return false}
+}
+remember.onchange=()=>{
+  if(!remember.checked && !forgetKey())msg('浏览器未能清除密钥，请检查油猴存储权限');
+};
+let checking=false;
+$('form').onsubmit=async e=>{e.preventDefault();if(checking)return;let entered=$('#key').value.trim();if(!entered)return msg('请输入密钥');
+  checking=true;const button=$('form button');button.disabled=true;button.textContent='校验中';$('#key').disabled=true;msg('正在读取远程密钥…');
+  try{let remote=await _0xa410();const matches=remote.has(entered);remote.clear();remote=null;if(!matches){forgetKey();msg('密钥不正确或已失效');return}
+    let stored=true;
+    if(remember.checked){
+      try{GM_setValue(cacheKey,entered)}catch{stored=false}
+    }
+    enter();
+    if(!stored)msg('已登录，但浏览器未能保存密钥');
+}
+  catch(error){msg(error.message)}finally{entered='';$('#key').value='';$('#key').disabled=false;checking=false;button.disabled=false;button.textContent='确认'}
+};
+let _0xa416=false;
+$('.min').onclick=async()=>{
+  if(_0xa416)return;
+  _0xa416=true;
+  try{
+    if(panel.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches){
+      await panel.animate([{opacity:1,transform:'scale(1)'},{opacity:0,transform:'scale(.95) translateY(6px)'}],{duration:150,easing:'ease-in'}).finished;
+    }
+  }catch{}finally{
+    panel.hidden=true;orb.hidden=false;clamp(orb);orb.focus({preventScroll:true});_0xa416=false;
+  }
+};
+orb.onclick=()=>{if(orb.dataset.drag==='yes')return;orb.hidden=true;panel.hidden=false;clamp(panel)};
+function clamp(el){const r=el.getBoundingClientRect();el.style.left=Math.max(0,Math.min(r.left,innerWidth-r.width))+'px';el.style.top=Math.max(0,Math.min(r.top,innerHeight-r.height))+'px'}
+function drag(handle,el){let p=null;handle.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('.min'))return;const r=el.getBoundingClientRect();p={x:e.clientX,y:e.clientY,l:r.left,t:r.top};el.dataset.drag='no';handle.setPointerCapture(e.pointerId)});handle.addEventListener('pointermove',e=>{if(!p)return;if(Math.hypot(e.clientX-p.x,e.clientY-p.y)>4)el.dataset.drag='yes';if(el.dataset.drag==='yes'){el.style.left=p.l+e.clientX-p.x+'px';el.style.top=p.t+e.clientY-p.y+'px';clamp(el)}});handle.addEventListener('pointerup',()=>{p=null});handle.addEventListener('pointercancel',()=>{p=null})}drag($('.bar'),panel);drag(orb,orb);window.addEventListener('resize',()=>clamp(panel.hidden?orb:panel));
+
+let _0xa415 = false;
+function _0xa409(value) {
+  if (value === undefined) return '执行完成，未返回值。可使用 return 返回结果。';
+  if (typeof value === 'string') return value.slice(0,20000);
+  try {
+    const seen = new WeakSet();
+    return JSON.stringify(value, (key,item) => {
+      if (typeof item === 'bigint') return String(item)+'n';
+      if (typeof item === 'function') return '[Function]';
+      if (item && typeof item === 'object') {
+        if (seen.has(item)) return '[Circular]';
+        seen.add(item);
+      }
+      return item;
+    },2)?.slice(0,20000) ?? String(value);
+  } catch {return String(value).slice(0,20000)}
+}
+async function _0xa40a(code, currentVM) {
+  const createRunner = page.Function('return async function(vm) {\n'+code+'\n}');
+  const runner = createRunner();
+  return await runner.call(page,currentVM);
+}
+$('#jsRun').onclick = async () => {
+  if (_0xa415) return;
+  const code = $('#jsCode').value;
+  if (!code.trim()) {$('#jsResult').textContent='请先输入 JavaScript';return}
+  _0xa415=true;
+  $('#jsRun').disabled=true;
+  $('#jsResult').textContent='正在执行…';
+  try {
+    const result = await _0xa40a(code,find());
+    $('#jsResult').textContent=_0xa409(result);
+  } catch(error) {
+    $('#jsResult').textContent='执行失败：'+String(error?.message || error);
+  } finally {
+    _0xa415=false;
+    $('#jsRun').disabled=false;
+  }
+};
+$('#jsBack').onclick=()=>showView('modules');
+$('#jsClear').onclick=()=>{$('#jsResult').textContent=''};
+
+const cloudView = $('#cloud');
+const broadcastView = $('#broadcast');
+let _0xa411 = null;
+let _0xa412 = null;
+let cloudBusy = false;
+let _0xa413 = null;
+let _0xa414 = null;
+function currentStage(project) {
+  return project?.runtime?.targets?.find(target => target.isStage);
+}
+function _0xa404(project, stage) {
+  if (!project || !stage || find() !== project || currentStage(project) !== stage) {
+    throw Error('作品未连接或已经切换，请重新扫描');
+  }
+}
+function fieldValue(field) {
+  return Array.isArray(field) ? field[0] : field?.value;
+}
+function literalInput(target, block, name) {
+  if (block.fields?.[name]) return fieldValue(block.fields[name]);
+  const input = block.inputs?.[name];
+  if (Array.isArray(input) && Array.isArray(input[1]) && [4,5,6,7,8,10].includes(input[1][0])) return input[1][1];
+  const child = target.blocks?._blocks?.[input?.block || input?.shadow];
+  if (['text','math_number'].includes(child?.opcode)) return fieldValue(Object.values(child.fields || {})[0]);
+}
+function _0xa405() {
+  if (cloudBusy) return;
+  _0xa411 = find();
+  _0xa412 = currentStage(_0xa411);
+  $('#cloudKeys').replaceChildren(new Option('选择发现的数据键，或在下方手动输入',''));
+  $('#cloudKey').value = '';
+  $('#cloudValue').value = '';
+  $('#cloudResult').textContent = '';
+  try {
+    _0xa404(_0xa411, _0xa412);
+    const keys = new Map();
+    let dynamic = 0;
+    for (const target of _0xa411.runtime.targets) {
+      if (target.isOriginal === false) continue;
+      for (const block of Object.values(target.blocks?._blocks || {})) {
+        if (!['CCWData_getValueFromDB','CCWData_setValueToDB'].includes(block.opcode)) continue;
+        const db = literalInput(target, block, 'DB');
+        const key = literalInput(target, block, 'KEY');
+        if (!['user','project'].includes(db) || key === undefined) {dynamic++;continue}
+        keys.set(JSON.stringify([db,String(key)]), db+' / '+key);
+      }
+    }
+    for (const [value,label] of keys) $('#cloudKeys').add(new Option(label,value));
+    const supported = typeof _0xa411.runtime._primitives?.CCWData_getValueFromDB === 'function';
+    $('#cloudInfo').textContent = '发现 '+keys.size+' 个固定键，'+dynamic+' 处动态参数。'+(supported?'可选择数据域和键读取。':'当前作品尚未加载 CCWData 读取接口。');
+  } catch (error) {$('#cloudInfo').textContent=error.message}
+}
+function _0xa407() {
+  const text = $('#cloudValue').value;
+  switch ($('#cloudType').value) {
+    case 'number':
+      if (!text.trim() || !Number.isFinite(Number(text))) throw Error('请输入有限数值');
+      return Number(text);
+    case 'boolean':
+      if (!['true','false'].includes(text.trim())) throw Error('请输入 true 或 false');
+      return text.trim()==='true';
+    default: return text;
+  }
+}
+async function _0xa406(write) {
+  if (cloudBusy) return;
+  const project = _0xa411;
+  const stage = _0xa412;
+  const db = $('#cloudDb').value;
+  const key = $('#cloudKey').value;
+  let submitted = false;
+  try {
+    _0xa404(project, stage);
+    if (!key.trim()) throw Error('请选择或输入数据键');
+    const read = project.runtime._primitives?.CCWData_getValueFromDB;
+    const save = project.runtime._primitives?.CCWData_setValueToDB;
+    if (typeof read !== 'function') throw Error('当前作品没有 CCWData 读取接口');
+    if (write && typeof save !== 'function') throw Error('当前作品没有 CCWData 写入接口');
+    const value = write ? _0xa407() : undefined;
+    cloudBusy = true;
+    cloudView.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=true);
+    $('#cloudResult').textContent = write?'正在提交…':'正在读取…';
+    const util = {target:stage,runtime:project.runtime};
+    if (write) {
+      submitted=true;
+      await save({DB:db,KEY:key,VALUE:value},util);
+      _0xa404(project,stage);
+    }
+    const actual = await read({DB:db,KEY:key},util);
+    _0xa404(project,stage);
+    if (!write) {
+      $('#cloudType').value = ['number','boolean'].includes(typeof actual)?typeof actual:'string';
+      $('#cloudValue').value = typeof actual==='string'?actual:actual===undefined?'':JSON.stringify(actual);
+    }
+    $('#cloudResult').textContent = write
+      ? (Object.is(actual,value)?'写入后回读一致。':'已调用写入接口，回读值与提交值不同。')+'\n回读值：'+JSON.stringify(actual)
+      : '读取完成。值类型：'+typeof actual;
+  } catch (error) {
+    $('#cloudResult').textContent = (submitted?'已尝试提交，结果未确认，请先读取核对。\n':'')+error.message;
+  } finally {
+    cloudBusy=false;
+    cloudView.querySelectorAll('input,select,textarea,button').forEach(el=>el.disabled=false);
+  }
+}
+$('#cloudScan').onclick=_0xa405;
+$('#cloudRead').onclick=()=>_0xa406(false);
+$('#cloudWrite').onclick=()=>_0xa406(true);
+$('#cloudKeys').onchange=()=>{
+  if (!$('#cloudKeys').value) return;
+  const [db,key]=JSON.parse($('#cloudKeys').value);
+  $('#cloudDb').value=db;$('#cloudKey').value=key;
+  $('#cloudValue').value='';$('#cloudResult').textContent='请先读取当前值';
+};
+function _0xa408() {
+  _0xa413=find();_0xa414=currentStage(_0xa413);
+  $('#broadcastList').replaceChildren(new Option('选择作品广播',''));
+  $('#broadcastName').value='';
+  try {
+    _0xa404(_0xa413,_0xa414);
+    const names=new Set();
+    for (const target of _0xa413.runtime.targets) {
+      const variables=target.variables instanceof Map?target.variables.values():Object.values(target.variables || {});
+      for (const variable of variables) if(variable.type==='broadcast_msg')names.add(variable.name);
+      for (const block of Object.values(target.blocks?._blocks || {})) {
+        const name=fieldValue(block.fields?.BROADCAST_OPTION);
+        if (typeof name==='string' && name)names.add(name);
+      }
+    }
+    for(const name of names)$('#broadcastList').add(new Option(name,name));
+    $('#broadcastResult').textContent='发现 '+names.size+' 个广播。发送会触发当前作品的对应接收脚本。';
+  } catch(error){$('#broadcastResult').textContent=error.message}
+}
+$('#broadcastScan').onclick=_0xa408;
+$('#broadcastList').onchange=()=>{$('#broadcastName').value=$('#broadcastList').value};
+$('#broadcastSend').onclick=()=>{
+  try{
+    _0xa404(_0xa413,_0xa414);
+    const name=$('#broadcastName').value;
+    if(!name.trim())throw Error('请选择或输入广播名称');
+    const runtime=_0xa413.runtime;
+    if(typeof runtime.startHats!=='function')throw Error('当前运行环境不支持广播');
+    const threads=runtime.startHats('event_whenbroadcastreceived',{BROADCAST_OPTION:name});
+    $('#broadcastResult').textContent='已发送作品内广播「'+name+'」'+(Array.isArray(threads)?'，启动 '+threads.length+' 个接收脚本。':'。');
+  }catch(error){$('#broadcastResult').textContent=error.message}
+};
+$('#cloudBack').onclick=()=>showView('modules');
+$('#broadcastBack').onclick=()=>showView('modules');
+
+function _0xa40f(){
+  const project=find();
+  const output=$('#inspectionRows');
+  output.replaceChildren();
+  if(!project)return msg(_0xa402+' 就绪后点击重新扫描。');
+  const cloud=$('#inspectionTitle').textContent==='云数据';
+  const pattern=cloud?/ccwdata|clouddata/i:/contract|economy|economic|合约/i;
+  let count=0;
+  for(const target of project.runtime.targets){
+    if(target.isOriginal===false)continue;
+    const blocks=target.blocks?._blocks || {};
+    for(const block of Object.values(blocks)){
+      if(!pattern.test(block.opcode || ''))continue;
+      const details=[];
+      for(const [name,field] of Object.entries(block.fields || {}))details.push(name+' = '+String(field.value ?? ''));
+      for(const [name,input] of Object.entries(block.inputs || {})){
+        const child=blocks[input.block || input.shadow];
+        const literal=child && /^(text|math_number)$/.test(child.opcode);
+        details.push(name+' = '+(literal?String(Object.values(child.fields || {})[0]?.value ?? ''):'运行时计算'));
+      }
+      const line=document.createElement('div');
+      line.className='row';
+      line.textContent=[target.getName?.() || target.id,block.opcode,...details].join(' · ');
+      output.append(line);
+      count++;
+    }
+  }
+  msg(count?'发现 '+count+' 个相关积木':'当前作品未发现可识别的相关积木');
+}
+$('#scanBlocks').onclick=_0xa40f;
+$('#inspectionBack').onclick=()=>showView('modules');
+const spriteSelect = $('#sprite');
+const costumeSelect = $('#costume');
+const fileInput = $('#spriteFile');
+let importing = false;
+
+function originalSprites() {
+  return (vm?.runtime?.targets || []).filter(t => !t.isStage && t.isOriginal !== false);
+}
+function activeSprite() {
+  return originalSprites().find(t => t.id === spriteSelect.value);
+}
+function _0xa40b() {
+  const target = activeSprite();
+  const costumes = target?.getCostumes?.() || target?.sprite?.costumes || [];
+  costumeSelect.replaceChildren(...costumes.map((item, index) => new Option(item.name, String(index))));
+  costumeSelect.selectedIndex = target?.currentCostume ?? -1;
+  costumeSelect.disabled = !costumes.length || typeof target?.setCostume !== 'function';
+  $('#visibility').disabled = typeof target?.setVisible !== 'function';
+  $('#visibility').textContent = target?.visible ? '隐藏角色' : '显示角色';
+}
+function _0xa40c() {
+  const previous = spriteSelect.value;
+  const targets = originalSprites();
+  spriteSelect.replaceChildren(...targets.map(t => new Option(t.getName?.() || t.sprite?.name || t.id,t.id)));
+  if (targets.some(t => t.id === previous)) spriteSelect.value = previous;
+  if (!targets.length) spriteSelect.add(new Option('暂无可选角色',''));
+  spriteSelect.disabled = !targets.length;
+  $('#editSpriteVars').disabled = !targets.length;
+  $('#importSprite').disabled = importing || typeof vm?.addSprite !== 'function';
+  _0xa40b();
+}
+function _0xa40d(){
+  selected=null;
+  $('.editor').hidden=true;
+  render();
+}
+spriteSelect.onchange=()=>{
+  _0xa40b();
+  _0xa40d();
+};
+$('#scopeSprite').onchange=_0xa40d;
+$('#editSpriteVars').onclick=()=>{
+  if(!activeSprite())return msg('请先连接作品并选择角色');
+  $('#scopeSprite').checked=true;
+  $('#search').value='';
+  _0xa40d();
+  $('#search').focus();
+  msg($('#audit .rows').childElementCount?'请选择变量，修改后点击「写入一次」':'该角色没有普通变量或列表');
+};
+function _0xa40e(action) {
+  if (!vm || find() !== vm || !activeSprite()) {connect();return msg('作品已变化，请重新选择角色')}
+  try {
+    action(activeSprite());
+    _0xa40b();
+    msg('已更新角色外观');
+  } catch (error) {msg('更新失败：'+error.message)}
+}
+costumeSelect.onchange = () => _0xa40e(t => t.setCostume(Number(costumeSelect.value)));
+$('#visibility').onclick = () => _0xa40e(t => t.setVisible(!t.visible));
+$('#importSprite').onclick = () => fileInput.click();
+fileInput.onchange = async () => {
+  const file = fileInput.files[0];
+  fileInput.value = '';
+  if (!file || importing) return;
+  if (!/\.sprite3$/i.test(file.name)) return msg('请选择 .sprite3 文件');
+  const project = vm;
+  const stage = project?.runtime?.getTargetForStage?.();
+  const sameProject = () => project && find() === project && stage === project.runtime.getTargetForStage?.();
+  if (!sameProject()) return msg('请重新连接当前作品');
+  const before = new Set(originalSprites().map(t => t.id));
+  importing = true;
+  $('#importSprite').disabled = true;
+  try {
+    const bytes = await file.arrayBuffer();
+    if (!sameProject()) throw Error('作品已切换');
+    await project.addSprite(bytes);
+    if (!sameProject()) throw Error('作品已切换，请刷新角色列表');
+    connect();
+    const added = originalSprites().find(t => !before.has(t.id));
+    if (added) {spriteSelect.value = added.id;_0xa40b()}
+    msg('已插入角色：'+file.name);
+  } catch (error) {msg('导入失败：'+error.message)}
+  finally {importing=false;$('#importSprite').disabled=typeof vm?.addSprite !== 'function'}
+};
+function connect(){vm=find();_0xa40c();selected=null;$('.editor').hidden=true;rows=[];if(!vm){$('#state').textContent='WAITING';$('#connection').textContent=_0xa402;render();return msg('作品加载后可点击「连接 / 刷新」重新检测。')}try{for(const t of vm.runtime.targets){const vars=t.variables instanceof Map?[...t.variables.entries()]:Object.entries(t.variables||{});for(const [id,v] of vars){if(v.isCloud||v.type==='broadcast_msg')continue;rows.push({target:t,id,v})}}$('#state').textContent='ONLINE';$('#connection').textContent=`已连接 · ${vm.runtime.targets.length} 个运行目标 · ${rows.length} 个普通变量/列表`;msg('已读取当前快照');render()}catch(e){msg('读取失败：'+e.message)}}
+function render(){const q=$('#search').value.toLowerCase();$('#audit .rows').replaceChildren();for(const r of rows){if($('#scopeSprite').checked && r.target.id!==spriteSelect.value)continue;const name=r.target.getName?.()||r.target.sprite?.name||r.target.id;if(!(name+' '+r.v.name).toLowerCase().includes(q))continue;const b=document.createElement('button');b.className='row';const value=JSON.stringify(r.v.value);b.textContent=`${name} / ${r.v.name}\n${(value===undefined?'undefined':value).slice(0,160)}`;b.onclick=()=>{selected=r;root.querySelectorAll('.row').forEach(x=>x.classList.remove('selected'));b.classList.add('selected');$('.editor').hidden=false;$('#selected').textContent=`目标 ${r.target.id} · 变量 ${r.id}`;const type=Array.isArray(r.v.value)?'list':typeof r.v.value;$('#type').value=['number','boolean','list'].includes(type)?type:'string';$('#value').value=type==='list'?JSON.stringify(r.v.value):String(r.v.value);};$('#audit .rows').append(b)}}
+$('#search').oninput=render;$('#connect').onclick=connect;$('#write').onclick=()=>{try{if(!selected||find()!==vm||!vm.runtime.targets.includes(selected.target))throw Error('作品已变化，请重新连接');const current=selected.target.variables instanceof Map?selected.target.variables.get(selected.id):selected.target.variables[selected.id];if(current!==selected.v||current.isCloud)throw Error('变量已变化，请重新连接');const text=$('#value').value,type=$('#type').value;let value=text;if(type==='number'){if(!text.trim()||!Number.isFinite(Number(text)))throw Error('请输入有限数值');value=Number(text)}if(type==='boolean'){if(!['true','false'].includes(text.trim()))throw Error('布尔值请输入 true 或 false');value=text.trim()==='true'}if(type==='list'){value=JSON.parse(text);if(!Array.isArray(value)||value.some(x=>!['string','number','boolean'].includes(typeof x)))throw Error('列表应为仅含文本、数字或布尔值的 JSON 数组')}if((current.type==='list')!==(type==='list'))throw Error('不能将列表与普通变量互相转换');if($('#scopeSprite').checked && selected.target.id!==spriteSelect.value)throw Error('角色已切换，请重新选择变量');current.value=value;if(type==='list')current._monitorUpToDate=false;render();msg('已写入一次；作品自身脚本仍可能覆盖该值')}catch(e){msg(e.message)}};
+$('#export').onclick=()=>{try{if(!vm)throw Error('请先连接作品');const data=rows.map(r=>({targetId:r.target.id,variableId:r.id,name:r.v.name,value:r.v.value}));const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='CCW-audit-snapshot.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){msg(e.message)}};
+clamp(panel);
+try{
+  const cached=GM_getValue(cacheKey,'');
+  if(typeof cached==='string' && cached){
+    remember.checked=true;
+    $('#key').value=cached;
+    $('form').requestSubmit();
+  }
+}catch{}
+ }
+if(document.documentElement)mount();
+else document.addEventListener('DOMContentLoaded',mount,{once:true});
+})();
