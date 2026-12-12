@@ -2,7 +2,7 @@
 // @name         BST 审计器
 // @namespace    lantian.bsl
 // @version      1.0.0
-// @description  VM 连接、普通变量审计与编辑，草图登录界面与圆形 Z 悬浮窗
+// @description  BST审计器社区版
 // @author       蓝天_zip
 // @match        https://ccw.site/*
 // @match        https://*.ccw.site/*
