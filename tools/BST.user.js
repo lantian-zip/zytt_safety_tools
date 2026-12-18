@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BST 审计器
 // @namespace    lantian.bsl
-// @version      1.0.0
+// @version      1.9.0
 // @description  BST审计器社区版
 // @author       蓝天_zip
 // @match        https://ccw.site/*
@@ -9,9 +9,12 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
+// @grant        GM_listValues
 // @grant        unsafeWindow
 // @grant        GM_xmlhttpRequest
 // @connect      lantian-zip.github.io
+// @connect      ccwtools.dpdns.org
+// @connect      www.ccw.site
 // @run-at       document-start
 // @noframes
 // ==/UserScript==
@@ -20,15 +23,82 @@ const CONFIG={keyUrl:'https://lantian-zip.github.io/BLS/key.txt',qq:''};
 const page=typeof unsafeWindow==='undefined'?window:unsafeWindow;
 const _0xa403 = new WeakMap();
 let _0xa402 = '';
+const ownNames = Object.getOwnPropertyNames;
+const isTargets = Array.isArray;
+function reactVM(frame, doc) {
+  const queue = [], seen = new Set();
+  let empty = null;
+  function add(node) {
+    if (node && typeof node === 'object' && !seen.has(node) && queue.length < 12000) {
+      seen.add(node);
+      queue.push(node);
+    }
+  }
+  for (const read of [()=>doc.getElementById('root'),()=>frame.root,()=>doc.getElementById('app'),()=>doc.getElementById('__next'),()=>doc.body]) {
+    try {
+      const el = read();
+      if (!el) continue;
+      add(el._reactRootContainer?._internalRoot?.current);
+      for (const key of ownNames(el)) {
+        if (/^__react(Container|Fiber|InternalInstance)/.test(key)) {
+          const fiber = el[key];
+          add(fiber?.stateNode?.current ?? fiber);
+        }
+      }
+    } catch {}
+  }
+  try {
+    const hook = frame.__REACT_DEVTOOLS_GLOBAL_HOOK__;
+    if (typeof hook?.getFiberRoots === 'function') {
+      let count = 0;
+      for (const id of hook.renderers?.size ? hook.renderers.keys() : [1]) {
+        if (++count > 32) break;
+        try {
+          for (const root of hook.getFiberRoots(id)) {
+            add(root.current);
+            if (queue.length >= 12000) break;
+          }
+        } catch {}
+      }
+    }
+  } catch {}
+  function check(value) {
+    try {
+      const targets = value?.runtime?.targets;
+      if (!isTargets(targets)) return;
+      if (targets.length) return value;
+      empty ??= value;
+    } catch {}
+  }
+  function inspect(obj) {
+    if (!obj) return;
+    try { return check(obj.vm) || check(obj.scratchGui?.vm) || check(obj); } catch {}
+  }
+  for (let i=0; i<queue.length; i++) {
+    const node = queue[i];
+    try {
+      add(node.child);
+      add(node.sibling);
+      const found = inspect(node.memoizedProps) || inspect(node.stateNode?.state);
+      if (found) return found;
+      let state = node.memoizedState;
+      for (let j=0; state && j<30; j++, state=state.next) {
+        const vm = inspect(state) || inspect(state.state) || inspect(state.memoizedState);
+        if (vm) return vm;
+      }
+    } catch {}
+  }
+  return empty;
+}
 function _0xa401() {
-  const pending = [page];
+  const pending = [page], contexts = [];
   let accessible = 0, restricted = 0, loading = false, empty = null;
   while (pending.length && accessible + restricted < 64) {
     const frame = pending.shift();
     let doc;
     try { doc = frame.document; } catch { restricted++; continue; }
     if (!doc) continue;
-    accessible++;
+    accessible++; contexts.push([frame, doc]);
     loading ||= doc.readyState !== 'complete';
     const candidates = [
       () => frame.__engine?.vm,
@@ -55,7 +125,12 @@ function _0xa401() {
     }
     for (let i=0; i<frame.frames.length && pending.length<64; i++) pending.push(frame.frames[i]);
   }
-  _0xa402 = (loading ? '页面仍在加载。' : '未发现公开 VM 引用。') +
+  for (const [frame, doc] of contexts) {
+    const candidate = reactVM(frame, doc);
+    if (candidate?.runtime.targets.length) return candidate;
+    empty ??= candidate;
+  }
+  _0xa402 = (loading ? '页面仍在加载。' : '未检测到 VM。') +
     ' 已检查 '+accessible+' 个可访问页面。'+(restricted ? '有 '+restricted+' 个跨域框架无法读取，可直接打开作品播放器页面重试。' : '');
   return empty;
 }
@@ -110,25 +185,182 @@ root.innerHTML=`<style>
 .brand {font-size:clamp(65px,10vw,94px)}
 .foot,.group,small,.brand span {color:#c4d9ed}
 .choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.tile{border:1px solid #accdeb80;background:#182f469c;color:#eff8ff;border-radius:14px;min-height:clamp(72px,12vh,110px);padding:6px;font-size:clamp(14px,2.6vw,21px);font-weight:600}.home .tile{min-height:135px;font-size:28px}.tile:hover,.tile:focus-visible{background:#315979d9}.navbtn{background:transparent;color:#c8e6ff;border:1px solid #849fb966;border-radius:8px;padding:7px 12px}
-.sprites{border:1px solid #7499b766;border-radius:12px;margin:15px 0;padding:14px}.sprites label{display:block;margin:8px 0}.sprites select{margin-top:4px}#cloud label,#broadcast label{display:block;margin:12px 0}#cloud pre,#broadcast pre{white-space:pre-wrap;word-break:break-word;max-height:160px;overflow:auto;font-size:13px;color:#d8eaff}button:disabled{opacity:.55;cursor:wait}</style><section class="panel"><header class="bar"><div class="status"><i class="dot"></i><span id="state">READY</span></div><div class="stripe"></div><button class="min" aria-label="最小化">−</button></header><div class="body"><section id="login"><div class="brand">BST<span>Project</span></div><h2>BST 审计器</h2><p>现在登入，纵享丝滑</p><form><div class="login-row"><input id="key" type="password" placeholder="请输入密钥" aria-label="密钥" autocomplete="off"><button class="action">确认</button></div><label class="remember"><input id="remember" type="checkbox">在此浏览器记住密钥</label></form><div class="group">没有密钥？进群获取<br><span id="qq"></span></div></section><section id="home" hidden><div class="choices home"><button id="openGrid" class="tile">审计</button><button id="explore" class="tile">探索</button></div></section><section id="modules" hidden><h2 tabindex="-1">BST 审计器社区版</h2><div class="choices grid"><button class="tile" data-module="角色">角色</button><button class="tile" data-module="云数据">云数据</button><button class="tile" data-module="广播">广播</button><button class="tile" data-module="成就＆排行">成就＆排行</button><button class="tile" data-module="经济合约">经济合约</button><button class="tile" data-module="插件">插件</button><button class="tile" data-module="JS脚本">JS脚本</button><button class="tile" data-module="MMO">MMO</button><button class="tile" data-module="评论">评论</button></div><button id="toHome" class="navbtn">返回首页</button></section><section id="jsModule" hidden><button id="jsBack" class="navbtn">返回审计菜单</button><h2>运行 JavaScript</h2><small>在当前网页执行，可使用 window、document 和已检测到的 vm（未连接时为 null）。支持 await 和 return。脚本运行在主页面，执行前请确认代码内容。</small><textarea id="jsCode" aria-label="JavaScript 代码" spellcheck="false" placeholder="return { title: document.title, targets: vm?.runtime?.targets?.length };" style="height:220px;margin-top:14px;font-family:monospace"></textarea><div class="tools"><button id="jsRun" class="action">运行一次</button><button id="jsClear" class="navbtn">清空输出</button></div><pre id="jsResult" role="status" style="white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto"></pre></section><section id="cloud" hidden><button class="navbtn" id="cloudBack">返回审计菜单</button><h2>云数据</h2><small id="cloudInfo"></small><div class="tools"><button class="action" id="cloudScan">扫描数据键</button></div><label>已发现的数据键<select id="cloudKeys"></select></label><label>数据域<select id="cloudDb"><option value="user">当前用户 user</option><option value="project">作品 project</option></select></label><label>数据键<input id="cloudKey" placeholder="KEY"></label><div class="tools"><button class="action" id="cloudRead">读取当前值</button></div><label>类型<select id="cloudType"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option></select></label><textarea id="cloudValue" aria-label="云数据值"></textarea><button class="action" id="cloudWrite">提交修改并回读</button><pre id="cloudResult" role="status"></pre></section><section id="broadcast" hidden><button class="navbtn" id="broadcastBack">返回审计菜单</button><h2>作品内广播</h2><div class="tools"><button class="action" id="broadcastScan">刷新广播列表</button></div><select id="broadcastList" aria-label="已有广播"></select><label>广播名称<input id="broadcastName"></label><div class="tools"><button class="action" id="broadcastSend">发送一次</button></div><pre id="broadcastResult" role="status"></pre></section><section id="inspection" hidden><button id="inspectionBack" class="navbtn">返回审计菜单</button><h2 id="inspectionTitle"></h2><button class="action" id="scanBlocks">重新扫描</button><div id="inspectionRows" class="rows"></div></section><section id="audit" hidden><button id="toModules" class="navbtn">返回审计菜单</button><h2>BST 审计工作台</h2><small id="connection">尚未连接作品</small><div class="tools"><button class="action" id="connect">连接 / 刷新</button><button class="action" id="export">导出快照</button></div><fieldset class="sprites"><legend>角色管理</legend><label>角色<select id="sprite"></select></label><label>造型<select id="costume"></select></label><div class="tools"><button class="action" id="visibility"></button><button class="action" id="editSpriteVars">修改变量</button><button class="action" id="importSprite">插入角色</button><input hidden id="spriteFile" type="file" accept=".sprite3"></div></fieldset><label class="remember"><input type="checkbox" id="scopeSprite">仅显示当前角色变量</label><input id="search" placeholder="搜索角色或变量" aria-label="搜索变量"><div class="rows"></div><div class="editor" hidden><small id="selected"></small><select id="type" aria-label="数据类型"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option><option value="list">列表（JSON 数组）</option></select><textarea id="value" aria-label="变量值"></textarea><button class="action" id="write">写入一次</button></div><small>普通变量与列表审计；不自动锁定，不修改云变量。</small></section><div class="message" role="status"></div><footer class="foot"><span>BST · CCW · ZYTT</span><span>by 蓝天_zip</span></footer></div></section><button class="orb" aria-label="展开审计器" hidden>Z</button>`;
+.sprites{border:1px solid #7499b766;border-radius:12px;margin:15px 0;padding:14px}.sprites label{display:block;margin:8px 0}.sprites select{margin-top:4px}#cloud label,#broadcast label{display:block;margin:12px 0}#cloud pre,#broadcast pre{white-space:pre-wrap;word-break:break-word;max-height:160px;overflow:auto;font-size:13px;color:#d8eaff}button:disabled{opacity:.55;cursor:wait}#discover .line{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0}
+#discover .navbtn,#discover button{white-space:nowrap;text-decoration:none;font-size:14px}
+#discover h2{margin:0}#discover input{min-width:0}
+#catalog{height:min(300px,39vh);overflow:auto;border:1px solid #88b6d766;border-radius:15px;padding:10px;scrollbar-color:#85b8de #10253a}
+#catalog button{display:block;width:100%;text-align:left;background:#182f46dc;color:#eff8ff;border:1px solid #accdeb66;padding:14px;border-radius:12px;margin-bottom:9px;white-space:normal;overflow-wrap:anywhere}
+#catalog button:hover{background:#315979;border-color:#ace1ff}#catalog small{margin-top:6px}
+</style><section class="panel"><header class="bar"><div class="status"><i class="dot"></i><span id="state">READY</span></div><div class="stripe"></div><button class="min" aria-label="最小化">−</button></header><div class="body"><section id="login"><div class="brand">BST<span>Project</span></div><h2>BST 审计器</h2><p>现在登入，纵享丝滑</p><form><div class="login-row"><input id="key" type="password" placeholder="请输入密钥" aria-label="密钥" autocomplete="off"><button class="action">确认</button></div><label class="remember"><input id="remember" type="checkbox">在此浏览器记住密钥</label></form><div class="group">没有密钥？进群获取<br><span id="qq"></span></div></section><section id="home" hidden><div class="choices home"><button id="openGrid" class="tile">审计</button><button id="explore" class="tile">探索</button></div></section><section id="discover" hidden>
+<div class="line"><h2>探索 <small style="display:inline">不止于此</small></h2><a class="navbtn" href="https://lantian-zip.github.io/zytt_safety_tools/" target="_blank" rel="noopener noreferrer">前往官网 ↗</a></div>
+<div class="line"><input type="search" id="resourceQuery" placeholder="搜索资源" aria-label="搜索资源"><button class="action" id="filterResources">确认</button></div>
+<div class="line"><small id="resourceInfo" role="status"></small><button id="reloadResources" class="navbtn">刷新</button></div>
+<div id="catalog"></div>
+<div class="line"><button class="navbtn" disabled>留言板</button><small>敬请期待…</small><button class="navbtn" id="discoverBack">返回首页</button></div>
+</section><section id="modules" hidden><h2 tabindex="-1">BST 审计器社区版</h2><div class="choices grid"><button class="tile" data-module="角色">角色</button><button class="tile" data-module="云数据">云数据</button><button class="tile" data-module="广播">广播</button><button class="tile" data-module="成就＆排行">成就＆排行</button><button class="tile" data-module="经济合约">经济合约</button><button class="tile" data-module="插件">插件</button><button class="tile" data-module="JS脚本">JS脚本</button><button class="tile" data-module="MMO">MMO</button><button class="tile" data-module="评论">评论</button></div><button id="toHome" class="navbtn">返回首页</button></section><section id="jsModule" hidden><button id="jsBack" class="navbtn">返回审计菜单</button><h2>运行 JavaScript</h2><small>在当前网页执行，可使用 window、document 和已检测到的 vm（未连接时为 null）。支持 await 和 return。手动运行，按 @grant 提供兼容接口，与页面共享全局环境。支持匿名 HTTPS GET。授权站点可通过油猴跨域读取，首次使用时按域名确认。</small><textarea id="jsCode" aria-label="JavaScript 代码" spellcheck="false" placeholder="return { title: document.title, targets: vm?.runtime?.targets?.length };" style="height:220px;margin-top:14px;font-family:monospace"></textarea><div class="tools"><button id="copyUser" hidden class="navbtn">复制源码</button><button id="jsRun" class="action">运行一次</button><button id="jsClear" class="navbtn">清空输出</button></div><small id="runtimeInfo" role="status"></small><div id="scriptCommands" class="tools"></div><pre id="jsResult" role="status" style="white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto"></pre></section><section id="cloud" hidden><button class="navbtn" id="cloudBack">返回审计菜单</button><h2>云数据</h2><small id="cloudInfo"></small><div class="tools"><button class="action" id="cloudScan">扫描数据键</button></div><label>已发现的数据键<select id="cloudKeys"></select></label><label>数据域<select id="cloudDb"><option value="user">当前用户 user</option><option value="project">作品 project</option></select></label><label>数据键<input id="cloudKey" placeholder="KEY"></label><div class="tools"><button class="action" id="cloudRead">读取当前值</button></div><label>类型<select id="cloudType"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option></select></label><textarea id="cloudValue" aria-label="云数据值"></textarea><button class="action" id="cloudWrite">提交修改并回读</button><pre id="cloudResult" role="status"></pre></section><section id="broadcast" hidden><button class="navbtn" id="broadcastBack">返回审计菜单</button><h2>作品内广播</h2><div class="tools"><button class="action" id="broadcastScan">刷新广播列表</button></div><select id="broadcastList" aria-label="已有广播"></select><label>广播名称<input id="broadcastName"></label><div class="tools"><button class="action" id="broadcastSend">发送一次</button></div><pre id="broadcastResult" role="status"></pre></section><section id="inspection" hidden><button id="inspectionBack" class="navbtn">返回审计菜单</button><h2 id="inspectionTitle"></h2><button class="action" id="scanBlocks">重新扫描</button><div id="inspectionRows" class="rows"></div></section><section id="audit" hidden><button id="toModules" class="navbtn">返回审计菜单</button><h2>BST 审计工作台</h2><small id="connection">尚未连接作品</small><div class="tools"><button class="action" id="connect">连接 / 刷新</button><button class="action" id="export">导出快照</button></div><fieldset class="sprites"><legend>角色管理</legend><label>角色<select id="sprite"></select></label><label>造型<select id="costume"></select></label><div class="tools"><button class="action" id="visibility"></button><button class="action" id="editSpriteVars">修改变量</button><button class="action" id="importSprite">插入角色</button><input hidden id="spriteFile" type="file" accept=".sprite3"></div></fieldset><label class="remember"><input type="checkbox" id="scopeSprite" checked>仅显示当前角色变量</label><input id="search" placeholder="搜索角色或变量" aria-label="搜索变量"><div class="rows"></div><div class="editor" hidden><small id="selected"></small><select id="type" aria-label="数据类型"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option><option value="list">列表（JSON 数组）</option></select><textarea id="value" aria-label="变量值"></textarea><button class="action" id="write">写入一次</button></div><small>普通变量与列表审计；不自动锁定，不修改云变量。</small></section><div class="message" role="status"></div><footer class="foot"><span>BST · CCW · ZYTT</span><span>by 蓝天_zip</span></footer></div></section><button class="orb" aria-label="展开审计器" hidden>Z</button>`;
 const $=s=>root.querySelector(s),panel=$('.panel'),orb=$('.orb');let vm=null,rows=[],selected=null;
 function msg(s){$('.message').textContent=s}try{localStorage.removeItem('BSL-audit-key-v2')}catch{}
 
 $('#qq').textContent=CONFIG.qq?'QQ：'+CONFIG.qq:'QQ：暂未配置';
 function showView(id){
-  for(const name of ['login','home','modules','audit','inspection','cloud','broadcast','jsModule'])$('#'+name).hidden=name!==id;
+  for(const name of ['login','home','modules','audit','inspection','cloud','broadcast','jsModule','discover'])$('#'+name).hidden=name!==id;
   $('.body').scrollTop=0;
   msg('');
   clamp(panel);
 }
 function enter(){showView('home');$('#state').textContent='READY';$('#openGrid').focus()}
 $('#openGrid').onclick=()=>{showView('modules');$('#modules h2').focus()};
-$('#explore').onclick=()=>msg('暂未开放');
+const site='https://lantian-zip.github.io/zytt_safety_tools/';
+function catalogItems(html){
+  const data=html.split(/const\s+resources\s*=\s*\[/)[1]?.split(/\n\s*\];/)[0]||'';
+  const entries=new Map();
+  for(const block of data.matchAll(/^\s*\{\s*$([\s\S]*?)^\s*\},?\s*$/gm)){
+    try{
+      const item={};
+      for(const [,key,value] of block[1].matchAll(/^\s*(category|name|description|url|type)\s*:\s*("(?:\\.|[^"\\])*")/gm))item[key]=JSON.parse(value);
+      const url=new URL(item.url,site);
+      const local=url.href.startsWith(site+'tools/');
+      const external=url.href.startsWith('https://ccwtools.dpdns.org/User-Script/files/');
+      if(!item.name||item.category!=='js'||(!local&&!external)||!/\.(?:js|txt)$/i.test(url.pathname)||/%2f|%5c/i.test(url.pathname))continue;
+      item.external=external;
+      entries.set(url.href,{...item,url:url.href});
+    }catch{}
+  }
+  return [...entries.values()];
+}
+function readResource(url){
+  return new Promise((resolve,reject)=>{
+    const fail=()=>reject(Error('读取失败，请检查网络和脚本管理器对 '+new URL(url).hostname+' 的访问授权'));
+    GM_xmlhttpRequest({method:'GET',url,anonymous:true,timeout:20000,onerror:fail,onabort:fail,ontimeout:fail,
+      onload:r=>{
+        if(r.status!==200)return reject(Error('下载失败 · HTTP '+r.status));
+        try{
+          if(new URL(r.finalUrl||url).href!==url)return reject(Error('资源地址发生跳转，已停止读取'));
+        }catch{return fail()}
+        if(!r.responseText?.trim())return reject(Error('资源内容为空'));
+        if(url!==site&&/^\s*</.test(r.responseText))return fail();
+        resolve(r.responseText);
+      }});
+  });
+}
+let resources=[],requestId=0,draft=null,scriptSource='';
+const info=$('#resourceInfo'),list=$('#catalog'),query=$('#resourceQuery');
+function drawCatalog(){
+  const q=query.value.trim().toLowerCase();
+  list.replaceChildren();list.scrollTop=0;
+  for(const item of resources){
+    if(![item.name,item.description,item.type].join(' ').toLowerCase().includes(q))continue;
+    const button=document.createElement('button'),detail=document.createElement('small');
+    button.textContent=item.name+(item.external?' · 外站源码 ↗':'  ↗');
+    detail.textContent=item.description||'查看源码';
+    button.append(detail);list.append(button);
+    button.onclick=async()=>{
+      const id=++requestId;
+      info.textContent='正在读取 '+item.name;
+      try{
+        const code=await readResource(item.url);
+        if(id!==requestId)return;
+        scriptSource=item.url;
+        draft=[$('#jsCode').value,$('#jsResult').textContent];
+        $('#jsBack').textContent='返回探索';
+        $('#jsCode').value=code;
+        $('#jsResult').textContent='';
+        $('#copyUser').hidden=false;
+        $('#copyUser').onclick=async()=>{
+          try{await navigator.clipboard.writeText($('#jsCode').value);msg('源码已复制。')}
+          catch{$('#jsCode').select();msg('已选中源码，请按 Ctrl+C 复制。')}
+        };
+        showView('jsModule');
+        msg(item.name+' · '+new URL(item.url).hostname+' · 仅运行可信代码。脚本能访问当前页面和账号数据。');
+      }catch(e){if(id===requestId)info.textContent=e.message}
+    };
+  }
+  info.textContent=list.childElementCount?'共 '+list.childElementCount+' 个脚本 · 点击查看源码并运行':'未找到匹配资源';
+}
+async function loadCatalog(){
+  const id=++requestId;
+  list.replaceChildren();resources=[];info.textContent='正在读取资源…';
+  try{
+    const items=catalogItems(await readResource(site));
+    if(id!==requestId)return;
+    if(!items.length)throw Error('未读取到脚本，请检查官网目录');
+    resources=items;drawCatalog();
+  }catch(e){if(id===requestId)info.textContent=e.message}
+}
+$('#explore').onclick=()=>{showView('discover');query.focus();loadCatalog()};
+$('#reloadResources').onclick=loadCatalog;
+query.oninput=$('#filterResources').onclick=()=>{if(resources.length)drawCatalog()};
+$('#discoverBack').onclick=()=>{requestId++;enter()};
 $('#toHome').onclick=enter;
 $('#toModules').onclick=()=>{showView('modules');$('[data-module="角色"]').focus()};
+let lookupVersion=0;
+function profileID(raw){
+  const str=raw.trim();
+  if(/^[a-f0-9]{24}$/i.test(str))return str.toLowerCase();
+  try{
+    const url=new URL(str,'https://www.ccw.site');
+    if(!/^https:\/\/(www\.)?ccw\.site$/.test(url.origin))return;
+    return url.pathname.match(/^\/student\/([a-f0-9]{24})\/?$/i)?.[1].toLowerCase();
+  }catch{}
+}
+function profileLink(parent,title,url){
+  const a=document.createElement('a');
+  a.href=url;a.target='_blank';a.rel='noopener noreferrer';
+  a.className='row';a.style.display='block';a.textContent=title;
+  parent.append(a);
+}
+const card=document.createElement('aside');
+card.hidden=true;
+card.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483645;width:min(340px,90vw);max-height:45vh;overflow:auto;padding:14px;border-radius:14px;background:#102339;color:#e5f4ff;box-shadow:0 6px 30px #0005;overflow-wrap:anywhere';
+card.innerHTML='<button id="closeProfile" class="navbtn" style="float:right">关闭</button><strong>BST · 公开资料</strong><p id="profileStatus" role="status"></p><div id="profileWorks" class="rows"></div><div id="profileLinks"></div>';
+root.append(card);
+let currentProfile=null;
+$('#closeProfile').onclick=()=>{lookupVersion++;card.hidden=true};
+function syncProfile(){
+  const id=profileID(location.href);
+  if(id===currentProfile)return;
+  currentProfile=id;
+  const version=++lookupVersion;
+  card.hidden=!id;
+  if(!id)return;
+  card.scrollTop=0;
+  const status=$('#profileStatus'),links=$('#profileLinks'),works=$('#profileWorks');
+  links.replaceChildren();works.replaceChildren();
+
+  const url='https://www.ccw.site/student/'+id;
+
+  const search=q=>'https://www.bing.com/search?q='+encodeURIComponent('site:ccw.site "'+q+'"');
+  profileLink(links,'用 ID 搜索公开页面',search(id));
+  status.textContent='正在读取访客页面…';
+  function fail(){if(version===lookupVersion)status.textContent='无法读取公开主页。可尝试上方链接。'}
+  try{GM_xmlhttpRequest({method:'GET',url,anonymous:true,timeout:10000,onerror:fail,ontimeout:fail,onabort:fail,
+    onload(r){
+      if(version!==lookupVersion||profileID(location.href)!==id)return;
+      if(r.status!==200||profileID(r.finalUrl||url)!==id)return fail();
+      try{
+        const template=document.createElement('template');
+        template.innerHTML=r.responseText;
+        const doc=template.content;
+        const title=doc.querySelector('meta[property="og:title"]')?.content||doc.querySelector('title')?.textContent||'';
+        const desc=doc.querySelector('meta[property="og:description"],meta[name="description"]')?.content||'';
+        const seen=new Set();
+        for(const a of doc.querySelectorAll('a[href]')){
+          let work;
+          try{work=new URL(a.getAttribute('href'),url)}catch{continue}
+          if(work.origin!=='https://www.ccw.site'||!/^\/detail\/[a-z0-9_-]+\/?$/i.test(work.pathname)||seen.has(work.pathname))continue;
+          seen.add(work.pathname);
+          profileLink(works,a.textContent.trim().slice(0,100)||work.pathname,work.origin+work.pathname);
+        }
+        status.textContent=[title.slice(0,100),desc.slice(0,350),seen.size?'页面中的作品链接（可能包含推荐作品）':'未找到静态作品链接，动态内容请查看当前页面。'].filter(Boolean).join(' · ');
+      }catch{fail()}
+    }
+  })}catch{fail()}
+};
+syncProfile();setInterval(syncProfile,500);
 $('.grid').onclick=event=>{
   const item=event.target.closest('[data-module]');
   if(!item)return;
+
   if(item.dataset.module==='角色'){showView('audit');connect();return}
   if(item.dataset.module==='云数据'){showView('cloud');_0xa405();return}
   if(item.dataset.module==='JS脚本'){showView('jsModule');$('#jsCode').focus();return}
@@ -208,10 +440,178 @@ function _0xa409(value) {
     },2)?.slice(0,20000) ?? String(value);
   } catch {return String(value).slice(0,20000)}
 }
-async function _0xa40a(code, currentVM) {
-  const createRunner = page.Function('return async function(vm) {\n'+code+'\n}');
-  const runner = createRunner();
-  return await runner.call(page,currentVM);
+// Keep compatibility names outside the script's own lexical scope.
+function browserRequest(options){
+  const controller=new AbortController();
+  let stop='onabort',timer;
+  const abort=()=>controller.abort();
+  if(options.timeout>0)timer=setTimeout(()=>{stop='ontimeout';abort()},options.timeout);
+  const task=(async()=>{
+    const url=new URL(options.url,location.href);
+    if(url.protocol!=='https:' || (options.method||'GET').toUpperCase()!=='GET')
+      throw Error('网页兼容模式仅支持 HTTPS GET');
+    const res=await page.fetch(url.href,{credentials:'omit',signal:controller.signal,mode:'cors'});
+    const responseText=await res.text();
+    return {status:res.status,statusText:res.statusText,finalUrl:res.url,responseText,
+      response:options.responseType==='json'?JSON.parse(responseText):responseText,
+      readyState:4,responseHeaders:[...res.headers].map(([k,v])=>k+': '+v).join('\r\n')};
+  })();
+  task.then(data=>{
+    clearTimeout(timer);
+    options.onload?.(data);
+  },error=>{
+    clearTimeout(timer);
+    const handler=options[controller.signal.aborted?stop:'onerror'];
+    if(handler)handler({status:0,error:String(error),responseText:''});
+    else $('#jsResult').textContent='请求失败：'+error.message;
+  });
+  return {abort};
+}
+function createRequest(script,source){
+  const permitted=new Set(['https://lantian-zip.github.io','https://ccwtools.dpdns.org','https://www.ccw.site']);
+  const declared=new Set(script.connects.map(x=>x.trim().toLowerCase()));
+  const approved=new Set();
+  return function request(options){
+    let url;
+    try{url=new URL(String(options.url),location.href)}catch{}
+    const reject=message=>{
+      queueMicrotask(()=>{
+        if(options.onerror)options.onerror({status:0,error:message,responseText:''});
+        else $('#jsResult').textContent=message;
+      });
+      return {abort(){}};
+    };
+    if(!url||url.protocol!=='https:'||url.username||url.password||
+        String(options.method||'GET').toUpperCase()!=='GET')return reject('仅支持匿名 HTTPS GET');
+    if(url.origin===location.origin||!permitted.has(url.origin)||
+       !(declared.has(url.hostname)||declared.has('*')||
+         (declared.has('self')&&url.hostname===location.hostname))){
+      return browserRequest({...options,url:url.href,method:'GET'});
+    }
+    if(!approved.has(url.origin)){
+      const ok=window.confirm('BST · 匿名跨域读取\n脚本来源：'+(source||'手动输入')+
+        '\n允许本次运行读取 '+url.origin+' 的公开内容？\n不发送登录凭据，禁止重定向。');
+      if(!ok)return reject('已拒绝跨域读取 '+url.hostname);
+      approved.add(url.origin);
+    }
+    const target=url.href;
+    let done=false,handle;
+    function finish(event,r={}){
+      if(done)return;
+      done=true;
+      const data={status:r.status||0,statusText:r.statusText||'',readyState:4,
+        finalUrl:target,responseText:'',responseHeaders:''};
+      if(event==='onload'&&r.finalUrl&&r.finalUrl!==target)event='onerror';
+      if(event==='onload'){
+        data.responseText=r.responseText||'';
+        data.responseHeaders=r.responseHeaders||'';
+        try{data.response=options.responseType==='json'?JSON.parse(data.responseText):data.responseText}
+        catch{event='onerror';data.error='响应不是有效 JSON'}
+      }
+      if(event!=='onload')data.error??='跨域请求未完成 · '+event;
+      try{
+        if(typeof options[event]==='function')options[event](data);
+        else if(data.error)$('#jsResult').textContent=data.error;
+      }finally{options.onloadend?.(data)}
+    }
+    try{
+      handle=GM_xmlhttpRequest({url:target,method:'GET',anonymous:true,redirect:'error',
+        timeout:Math.min(60000,Math.max(1,Number(options.timeout)||20000)),
+        onload:r=>finish('onload',r),onerror:()=>finish('onerror'),
+        onabort:()=>finish('onabort'),ontimeout:()=>finish('ontimeout')});
+    }catch{queueMicrotask(()=>finish('onerror'))}
+    return {abort(){if(!done){handle?.abort?.();finish('onabort')}}};
+  };
+}
+const commandOwners=new Map();
+let menuSerial=0;
+function scriptHeader(code){
+  const raw=code.match(/^\s*\/\/\s*==UserScript==[^\n]*\n[\s\S]*?^\s*\/\/\s*==\/UserScript==/m)?.[0]||'';
+  const fields=Object.create(null);
+  for(const [,key,value] of raw.matchAll(/^[ \t]*\/\/[ \t]*@([\w-]+)[ \t]+([^\r\n]*)/gm)){
+    (fields[key]??=[]).push(value.trim());
+  }
+  const first=k=>fields[k]?.[0]||'';
+  const script={name:first('name')||'临时脚本',namespace:first('namespace'),version:first('version'),
+    description:first('description'),author:first('author'),matches:fields.match||[],
+    grants:fields.grant||[],connects:fields.connect||[], 'run-at':first('run-at')||'document-idle'};
+  return {raw,script,fields};
+}
+function scriptBindings(code,currentVM,source){
+  const {raw,script,fields}=scriptHeader(code);
+  const publicRequest=createRequest(script,source);
+  const grants=new Set(script.grants);
+  const allow=k=>!raw||(!grants.has('none')&&grants.has(k));
+  const identity=source||JSON.stringify([script.namespace,script.name]);
+  const prefix='bst:script:'+JSON.stringify(identity)+':';
+  const key=name=>prefix+String(name);
+  const info={scriptHandler:'BST',version:'1.9.0',script,scriptMetaStr:raw};
+  const bindings={vm:currentVM,GM_info:info};
+  const modern={info};
+  if(allow('unsafeWindow'))bindings.unsafeWindow=page;
+  function removeMenu(id){
+    const entry=commandOwners.get(id);
+    if(entry?.owner===identity){entry.button.remove();commandOwners.delete(id)}
+  }
+  function addMenu(label,callback){
+    if(typeof callback!=='function')throw TypeError('菜单需要回调函数');
+    const id=++menuSerial,button=document.createElement('button');
+    button.className='navbtn';button.textContent=script.name+' · '+String(label);
+    button.onclick=async e=>{
+      try{await callback(e)}catch(err){$('#jsResult').textContent=String(err)}
+    };
+    $('#scriptCommands').append(button);
+    commandOwners.set(id,{owner:identity,button});
+    return id;
+  }
+  const api={
+    getValue:(name,fallback)=>GM_getValue(key(name),fallback),
+    setValue:(name,value)=>GM_setValue(key(name),value),
+    deleteValue:name=>GM_deleteValue(key(name)),
+    listValues:()=>GM_listValues().filter(k=>k.startsWith(prefix)).map(k=>k.slice(prefix.length)),
+    addStyle:css=>{
+      const el=document.createElement('style');el.textContent=String(css);
+      (document.head||document.documentElement).append(el);return el;
+    },
+    registerMenuCommand:addMenu,unregisterMenuCommand:removeMenu,
+    log:(...args)=>console.log('['+script.name+']',...args)
+  };
+  for(const [name,fn] of Object.entries(api)){
+    if(allow('GM_'+name))bindings['GM_'+name]=fn;
+    if(allow('GM.'+name))modern[name]=async(...args)=>fn(...args);
+  }
+  if(allow('GM_xmlhttpRequest'))bindings.GM_xmlhttpRequest=publicRequest;
+  if(allow('GM.xmlHttpRequest'))modern.xmlHttpRequest=options=>{
+    let handle;
+    const promise=new Promise((resolve,reject)=>{
+      const opts={...options};
+      for(const event of ['onload','onerror','onabort','ontimeout']){
+        opts[event]=data=>{
+          try{options[event]?.(data)}catch(e){reject(e);return}
+          if(event==='onload')resolve(data);
+          else reject(Error(data.error||event));
+        };
+      }
+      handle=publicRequest(opts);
+    });
+    promise.abort=()=>handle?.abort();
+    return promise;
+  };
+  if(!grants.has('none'))bindings.GM=modern;
+  const missing=[...grants].filter(k=>k!=='none'&&!(Object.hasOwn(bindings,k)||(k.startsWith('GM.')&&Object.hasOwn(modern,k.slice(3)))));
+  const notes=[script.name,script.version, '手动运行'];
+  if(missing.length)notes.push('未支持 '+missing.join(', '));
+  if(fields.require||fields.resource)notes.push('未加载外部依赖');
+  if(script['run-at']==='document-start')notes.push('已错过 document-start');
+  $('#runtimeInfo').textContent=notes.filter(Boolean).join(' · ');
+  return {bindings,resetMenus:()=>{for(const id of commandOwners.keys())removeMenu(id)}};
+}
+async function _0xa40a(code,currentVM){
+  const {bindings,resetMenus}=scriptBindings(code,currentVM,scriptSource);
+  const factory=page.Function(...Object.keys(bindings),'return async function(){\n'+code+'\n}');
+  const runner=factory(...Object.values(bindings));
+  resetMenus();
+  return await runner.call(page);
 }
 $('#jsRun').onclick = async () => {
   if (_0xa415) return;
@@ -224,13 +624,23 @@ $('#jsRun').onclick = async () => {
     const result = await _0xa40a(code,find());
     $('#jsResult').textContent=_0xa409(result);
   } catch(error) {
-    $('#jsResult').textContent='执行失败：'+String(error?.message || error);
+    const reason=String(error?.message || error);
+    const hint=/\b(GM_[\w$]+|GM|unsafeWindow)\b/.test(reason)
+      ? '\n当前网页没有提供该脚本管理器接口。可用脚本管理器安装原脚本后重试。' : '';
+    $('#jsResult').textContent='执行失败：'+reason+hint;
   } finally {
     _0xa415=false;
     $('#jsRun').disabled=false;
   }
 };
-$('#jsBack').onclick=()=>showView('modules');
+$('#jsBack').onclick=()=>{
+  $('#runtimeInfo').textContent="";
+  if(!draft)return showView('modules');
+  if(_0xa415)return msg('脚本仍在运行');
+  [$('#jsCode').value,$('#jsResult').textContent]=draft;
+  scriptSource="";$("#copyUser").hidden=true;$("#jsRun").hidden=false;draft=null;$('#jsBack').textContent='返回审计菜单';
+  showView('discover');drawCatalog();
+};
 $('#jsClear').onclick=()=>{$('#jsResult').textContent=''};
 
 const cloudView = $('#cloud');
@@ -418,7 +828,7 @@ const fileInput = $('#spriteFile');
 let importing = false;
 
 function originalSprites() {
-  return (vm?.runtime?.targets || []).filter(t => !t.isStage && t.isOriginal !== false);
+  return (vm?.runtime?.targets || []).filter(t => t.isStage || t.isOriginal !== false).sort((a,b)=>Number(!!b.isStage)-Number(!!a.isStage));
 }
 function activeSprite() {
   return originalSprites().find(t => t.id === spriteSelect.value);
@@ -429,13 +839,13 @@ function _0xa40b() {
   costumeSelect.replaceChildren(...costumes.map((item, index) => new Option(item.name, String(index))));
   costumeSelect.selectedIndex = target?.currentCostume ?? -1;
   costumeSelect.disabled = !costumes.length || typeof target?.setCostume !== 'function';
-  $('#visibility').disabled = typeof target?.setVisible !== 'function';
+  $('#visibility').disabled = !!target?.isStage || typeof target?.setVisible !== 'function';
   $('#visibility').textContent = target?.visible ? '隐藏角色' : '显示角色';
 }
 function _0xa40c() {
   const previous = spriteSelect.value;
   const targets = originalSprites();
-  spriteSelect.replaceChildren(...targets.map(t => new Option(t.getName?.() || t.sprite?.name || t.id,t.id)));
+  spriteSelect.replaceChildren(...targets.map(t => new Option(t.isStage ? "Stage（舞台）" : t.getName?.() || t.sprite?.name || t.id,t.id)));
   if (targets.some(t => t.id === previous)) spriteSelect.value = previous;
   if (!targets.length) spriteSelect.add(new Option('暂无可选角色',''));
   spriteSelect.disabled = !targets.length;
@@ -491,12 +901,12 @@ fileInput.onchange = async () => {
     if (!sameProject()) throw Error('作品已切换，请刷新角色列表');
     connect();
     const added = originalSprites().find(t => !before.has(t.id));
-    if (added) {spriteSelect.value = added.id;_0xa40b()}
+    if (added) {spriteSelect.value = added.id;_0xa40b();_0xa40d()}
     msg('已插入角色：'+file.name);
   } catch (error) {msg('导入失败：'+error.message)}
   finally {importing=false;$('#importSprite').disabled=typeof vm?.addSprite !== 'function'}
 };
-function connect(){vm=find();_0xa40c();selected=null;$('.editor').hidden=true;rows=[];if(!vm){$('#state').textContent='WAITING';$('#connection').textContent=_0xa402;render();return msg('作品加载后可点击「连接 / 刷新」重新检测。')}try{for(const t of vm.runtime.targets){const vars=t.variables instanceof Map?[...t.variables.entries()]:Object.entries(t.variables||{});for(const [id,v] of vars){if(v.isCloud||v.type==='broadcast_msg')continue;rows.push({target:t,id,v})}}$('#state').textContent='ONLINE';$('#connection').textContent=`已连接 · ${vm.runtime.targets.length} 个运行目标 · ${rows.length} 个普通变量/列表`;msg('已读取当前快照');render()}catch(e){msg('读取失败：'+e.message)}}
+function connect(){const next=find();if(next!==vm){spriteSelect.value="";$("#scopeSprite").checked=true}vm=next;_0xa40c();selected=null;$('.editor').hidden=true;rows=[];if(!vm){$('#state').textContent='WAITING';$('#connection').textContent=_0xa402;render();return msg('作品加载后可点击「连接 / 刷新」重新检测。')}try{for(const t of vm.runtime.targets){const vars=t.variables instanceof Map?[...t.variables.entries()]:Object.entries(t.variables||{});for(const [id,v] of vars){if(v.isCloud||v.type==='broadcast_msg')continue;rows.push({target:t,id,v})}}$('#state').textContent='ONLINE';$('#connection').textContent=`已连接 · ${vm.runtime.targets.length} 个运行目标 · ${rows.length} 个普通变量/列表`;msg('已读取当前快照');render()}catch(e){msg('读取失败：'+e.message)}}
 function render(){const q=$('#search').value.toLowerCase();$('#audit .rows').replaceChildren();for(const r of rows){if($('#scopeSprite').checked && r.target.id!==spriteSelect.value)continue;const name=r.target.getName?.()||r.target.sprite?.name||r.target.id;if(!(name+' '+r.v.name).toLowerCase().includes(q))continue;const b=document.createElement('button');b.className='row';const value=JSON.stringify(r.v.value);b.textContent=`${name} / ${r.v.name}\n${(value===undefined?'undefined':value).slice(0,160)}`;b.onclick=()=>{selected=r;root.querySelectorAll('.row').forEach(x=>x.classList.remove('selected'));b.classList.add('selected');$('.editor').hidden=false;$('#selected').textContent=`目标 ${r.target.id} · 变量 ${r.id}`;const type=Array.isArray(r.v.value)?'list':typeof r.v.value;$('#type').value=['number','boolean','list'].includes(type)?type:'string';$('#value').value=type==='list'?JSON.stringify(r.v.value):String(r.v.value);};$('#audit .rows').append(b)}}
 $('#search').oninput=render;$('#connect').onclick=connect;$('#write').onclick=()=>{try{if(!selected||find()!==vm||!vm.runtime.targets.includes(selected.target))throw Error('作品已变化，请重新连接');const current=selected.target.variables instanceof Map?selected.target.variables.get(selected.id):selected.target.variables[selected.id];if(current!==selected.v||current.isCloud)throw Error('变量已变化，请重新连接');const text=$('#value').value,type=$('#type').value;let value=text;if(type==='number'){if(!text.trim()||!Number.isFinite(Number(text)))throw Error('请输入有限数值');value=Number(text)}if(type==='boolean'){if(!['true','false'].includes(text.trim()))throw Error('布尔值请输入 true 或 false');value=text.trim()==='true'}if(type==='list'){value=JSON.parse(text);if(!Array.isArray(value)||value.some(x=>!['string','number','boolean'].includes(typeof x)))throw Error('列表应为仅含文本、数字或布尔值的 JSON 数组')}if((current.type==='list')!==(type==='list'))throw Error('不能将列表与普通变量互相转换');if($('#scopeSprite').checked && selected.target.id!==spriteSelect.value)throw Error('角色已切换，请重新选择变量');current.value=value;if(type==='list')current._monitorUpToDate=false;render();msg('已写入一次；作品自身脚本仍可能覆盖该值')}catch(e){msg(e.message)}};
 $('#export').onclick=()=>{try{if(!vm)throw Error('请先连接作品');const data=rows.map(r=>({targetId:r.target.id,variableId:r.id,name:r.v.name,value:r.v.value}));const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='CCW-audit-snapshot.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(e){msg(e.message)}};
