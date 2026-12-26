@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         BST 审计器
 // @namespace    lantian.bsl
-// @version      1.9.0
-// @description  BST审计器社区版
+// @version      1.10.0
+// @description  BST审计器社区版 · 高级设置集成 CCW 工具箱
 // @author       蓝天_zip
 // @match        https://ccw.site/*
 // @match        https://*.ccw.site/*
@@ -25,6 +25,234 @@ const _0xa403 = new WeakMap();
 let _0xa402 = '';
 const ownNames = Object.getOwnPropertyNames;
 const isTargets = Array.isArray;
+const TK_STORE_KEY = 'BST-toolkit-config-v1';
+const TK_DEFAULTS = {
+  unlockBanned: true,
+  fakePhone: true,
+  fakePhoneValue: '13800138000',
+  schoolFallback: true,
+  fakeIdentity: true,
+  identityRank: 'L2'
+};
+function normalizeToolkitConfig(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const merged = Object.assign({}, TK_DEFAULTS, src);
+  const phone = String(merged.fakePhoneValue == null ? '' : merged.fakePhoneValue).trim();
+  const rank = String(merged.identityRank == null ? '' : merged.identityRank).trim().toUpperCase();
+  return {
+    unlockBanned: !!merged.unlockBanned,
+    fakePhone: !!merged.fakePhone,
+    fakePhoneValue: phone || TK_DEFAULTS.fakePhoneValue,
+    schoolFallback: !!merged.schoolFallback,
+    fakeIdentity: !!merged.fakeIdentity,
+    identityRank: ['L1', 'L2', 'L3'].includes(rank) ? rank : TK_DEFAULTS.identityRank
+  };
+}
+function loadToolkitConfig() {
+  let parsed = null;
+  try {
+    const raw = GM_getValue(TK_STORE_KEY, '');
+    if (typeof raw === 'string' && raw.trim()) parsed = JSON.parse(raw);
+  } catch {}
+  if (!parsed) {
+    try {
+      const legacy = page.localStorage.getItem('CCW_TOOLKIT_CFG_V2');
+      if (legacy) parsed = JSON.parse(legacy);
+    } catch {}
+  }
+  return normalizeToolkitConfig(parsed);
+}
+const toolkitConfig = loadToolkitConfig();
+const toolkitStats = {
+  bannedReleased: 0,
+  timesRemoved: 0,
+  logoffHidden: 0,
+  phoneFilled: 0,
+  regChannelFixed: 0,
+  identityFixed: 0,
+  responses: 0
+};
+function saveToolkitConfig() {
+  try {
+    GM_setValue(TK_STORE_KEY, JSON.stringify(toolkitConfig));
+    return true;
+  } catch {
+    return false;
+  }
+}
+const tkUnlockKeys = ['locked', 'islocked', 'is_locked', 'banned', 'isbanned', 'is_banned', 'frozen', 'isfrozen', 'muted', 'ismuted'];
+const tkTimeKeys = ['unlocksat', 'unlockat', 'banuntil', 'banexpireat', 'lockeduntil', 'freezeuntil'];
+const tkLogoffValues = ['logoff', 'logoffaccount', 'cancelled', 'canceled'];
+const tkPhoneEmptyKeys = ['bindphone', 'bind_phone'];
+const tkPhoneBoolKeys = ['hasbindphone', 'hasbind_phone', 'phonebound', 'phone_bound', 'isbindphone', 'is_bind_phone', 'isphoneverified', 'is_phone_verified'];
+const tkIdentityRankKeys = ['identityauthrank', 'identity_auth_rank', 'identityrank', 'identity_rank', 'realnameauthrank', 'real_name_auth_rank', 'authrank', 'auth_rank', 'verifylevel', 'verify_level'];
+const tkIdentityBoolKeys = ['isidentityauth', 'is_identity_auth', 'isidentityverified', 'is_identity_verified', 'isrealnameverified', 'is_realname_verified', 'isrealnameauth', 'is_realname_auth', 'hasidentity', 'has_identity', 'hasrealname', 'has_realname', 'realnameverified', 'isidentityauthed', 'identityverified'];
+function reshapeToolkitResponse(node, depth) {
+  if (node === null || typeof node !== 'object' || depth > 14) return false;
+  let changed = false;
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      if (reshapeToolkitResponse(node[i], depth + 1)) changed = true;
+    }
+    return changed;
+  }
+  const keys = Object.keys(node);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    const v = node[k];
+    const lk = String(k).toLowerCase();
+    if (v !== null && typeof v === 'object') {
+      if (reshapeToolkitResponse(v, depth + 1)) changed = true;
+      continue;
+    }
+    if (toolkitConfig.unlockBanned) {
+      if (tkUnlockKeys.includes(lk) && v === true) {
+        node[k] = false;
+        changed = true;
+        toolkitStats.bannedReleased++;
+        continue;
+      }
+      if (tkTimeKeys.includes(lk) && v !== null && v !== undefined) {
+        delete node[k];
+        changed = true;
+        toolkitStats.timesRemoved++;
+        continue;
+      }
+      if (lk === 'category' && typeof v === 'string' && tkLogoffValues.includes(v.toLowerCase())) {
+        node[k] = 'normal';
+        changed = true;
+        toolkitStats.logoffHidden++;
+        continue;
+      }
+    }
+    if (toolkitConfig.fakePhone) {
+      if (tkPhoneEmptyKeys.includes(lk) && (v === '' || v === null || v === undefined)) {
+        node[k] = toolkitConfig.fakePhoneValue || TK_DEFAULTS.fakePhoneValue;
+        changed = true;
+        toolkitStats.phoneFilled++;
+        continue;
+      }
+      if (tkPhoneBoolKeys.includes(lk) && v === false) {
+        node[k] = true;
+        changed = true;
+        toolkitStats.phoneFilled++;
+        continue;
+      }
+      if (toolkitConfig.schoolFallback && lk === 'regchannel' && (v === '' || v === null || v === undefined)) {
+        node[k] = 'school';
+        changed = true;
+        toolkitStats.regChannelFixed++;
+      }
+    }
+    if (toolkitConfig.fakeIdentity) {
+      if (tkIdentityRankKeys.includes(lk)) {
+        const rv = v === null || v === undefined ? '' : String(v).trim().toUpperCase();
+        if (rv === '' || rv === 'L0') {
+          node[k] = toolkitConfig.identityRank || TK_DEFAULTS.identityRank;
+          changed = true;
+          toolkitStats.identityFixed++;
+          continue;
+        }
+      }
+      if (tkIdentityBoolKeys.includes(lk) && v === false) {
+        node[k] = true;
+        changed = true;
+        toolkitStats.identityFixed++;
+        continue;
+      }
+    }
+  }
+  return changed;
+}
+function toolkitRewriteActive() {
+  return !!(toolkitConfig.unlockBanned || toolkitConfig.fakePhone || toolkitConfig.fakeIdentity);
+}
+function installToolkitHooks() {
+  const nativeFetch = typeof page.fetch === 'function' ? page.fetch.bind(page) : null;
+  if (nativeFetch) {
+    const wrappedFetch = async function (input, init) {
+      const res = await nativeFetch(input, init);
+      try {
+        if (!toolkitRewriteActive()) return res;
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (ct.indexOf('json') === -1) return res;
+        const data = JSON.parse(await res.clone().text());
+        if (!reshapeToolkitResponse(data, 0)) return res;
+        toolkitStats.responses++;
+        const HeadersCtor = page.Headers || globalThis.Headers;
+        const ResponseCtor = page.Response || globalThis.Response;
+        const headers = new HeadersCtor(res.headers);
+        headers.delete('content-length');
+        headers.delete('content-encoding');
+        return new ResponseCtor(JSON.stringify(data), { status: res.status, statusText: res.statusText, headers: headers });
+      } catch {
+        return res;
+      }
+    };
+    wrappedFetch.__bstToolkitWrapped = true;
+    try {
+      page.fetch = wrappedFetch;
+    } catch {}
+  }
+  const XHR = page.XMLHttpRequest && page.XMLHttpRequest.prototype;
+  if (XHR && typeof XHR.send === 'function') {
+    const rawSend = XHR.send;
+    const dText = Object.getOwnPropertyDescriptor(XHR, 'responseText');
+    const dResp = Object.getOwnPropertyDescriptor(XHR, 'response');
+    function processText(t) {
+      if (!t || typeof t !== 'string') return t;
+      let data;
+      try {
+        data = JSON.parse(t);
+      } catch {
+        return t;
+      }
+      if (!reshapeToolkitResponse(data, 0)) return t;
+      toolkitStats.responses++;
+      return JSON.stringify(data);
+    }
+    XHR.send = function () {
+      try {
+        const xhr = this;
+        if (toolkitRewriteActive()) {
+          if (dText && dText.get) {
+            Object.defineProperty(xhr, 'responseText', {
+              configurable: true,
+              get: function () {
+                return processText(dText.get.call(xhr));
+              }
+            });
+          }
+          if (dResp && dResp.get) {
+            Object.defineProperty(xhr, 'response', {
+              configurable: true,
+              get: function () {
+                const r = dResp.get.call(xhr);
+                if (typeof r === 'string') return processText(r);
+                if (r && typeof r === 'object') {
+                  try {
+                    if (reshapeToolkitResponse(r, 0)) toolkitStats.responses++;
+                  } catch {}
+                }
+                return r;
+              }
+            });
+          }
+        }
+      } catch {}
+      return rawSend.apply(this, arguments);
+    };
+  }
+  try {
+    page.__BST_TOOLKIT__ = {
+      config: toolkitConfig,
+      stats: toolkitStats,
+      reshape: reshapeToolkitResponse,
+      save: saveToolkitConfig
+    };
+  } catch {}
+}
+installToolkitHooks();
 function reactVM(frame, doc) {
   const queue = [], seen = new Set();
   let empty = null;
@@ -191,24 +419,151 @@ root.innerHTML=`<style>
 #catalog{height:min(300px,39vh);overflow:auto;border:1px solid #88b6d766;border-radius:15px;padding:10px;scrollbar-color:#85b8de #10253a}
 #catalog button{display:block;width:100%;text-align:left;background:#182f46dc;color:#eff8ff;border:1px solid #accdeb66;padding:14px;border-radius:12px;margin-bottom:9px;white-space:normal;overflow-wrap:anywhere}
 #catalog button:hover{background:#315979;border-color:#ace1ff}#catalog small{margin-top:6px}
-</style><section class="panel"><header class="bar"><div class="status"><i class="dot"></i><span id="state">READY</span></div><div class="stripe"></div><button class="min" aria-label="最小化">−</button></header><div class="body"><section id="login"><div class="brand">BST<span>Project</span></div><h2>BST 审计器</h2><p>现在登入，纵享丝滑</p><form><div class="login-row"><input id="key" type="password" placeholder="请输入密钥" aria-label="密钥" autocomplete="off"><button class="action">确认</button></div><label class="remember"><input id="remember" type="checkbox">在此浏览器记住密钥</label></form><div class="group">没有密钥？进群获取<br><span id="qq"></span></div></section><section id="home" hidden><div class="choices home"><button id="openGrid" class="tile">审计</button><button id="explore" class="tile">探索</button></div></section><section id="discover" hidden>
-<div class="line"><h2>探索 <small style="display:inline">不止于此</small></h2><a class="navbtn" href="https://lantian-zip.github.io/zytt_safety_tools/" target="_blank" rel="noopener noreferrer">前往官网 ↗</a></div>
-<div class="line"><input type="search" id="resourceQuery" placeholder="搜索资源" aria-label="搜索资源"><button class="action" id="filterResources">确认</button></div>
+.view-heading{margin:0 0 4px;font-size:clamp(21px,4vw,28px)}
+.view-description{margin:0 0 16px;color:#c4d9ed;line-height:1.5}
+.choices.home{grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));margin:0}
+.home .tile{display:grid;align-content:start;gap:7px;min-height:140px;padding:15px;text-align:left;font-size:18px;background:#182f46e8;border-top:3px solid var(--accent,#90caff)}
+.home .tile:hover,.home .tile:focus-visible{background:#254a66}
+.home .tile small{margin:0;font-size:13px;font-weight:400;line-height:1.45}
+#explore{--accent:#71dec5}#openSettings{--accent:#c7adff}
+.view-nav{margin-bottom:14px}
+#discover .line{flex-wrap:wrap}
+#resourceQuery{flex:1 1 160px;width:auto}
+#catalog button:last-child{margin-bottom:0}
+.settings-card{padding:16px;border:1px solid #88b6d766;border-radius:14px;background:#182f46dc}
+.settings-card .remember{display:flex;align-items:center;gap:8px;margin:0;font-weight:600}
+#backgroundEnabled{accent-color:#90caff}
+.panel.glass{width:600px;background:rgba(16,29,48,.86)}
+.panel.glass .bar{height:48px}
+.panel.glass .body{margin:10px;padding:clamp(12px,3vw,22px);max-height:calc(100dvh - 110px)}
+.panel.glass .grid .tile{min-height:clamp(58px,10vh,86px)}
+.panel.glass .foot{margin-top:18px}
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .panel.glass{background:rgba(16,29,48,.53);-webkit-backdrop-filter:blur(14px) saturate(125%);backdrop-filter:blur(14px) saturate(125%)}
+  .panel.glass .bar,.panel.glass .body{background-color:rgba(9,23,40,.20);-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+.settings-card + .settings-card{margin-top:14px}
+.settings-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.settings-title strong{font-size:15px;font-weight:650;color:#eaf5ff}
+.settings-title small{margin:0;color:#9bbbd5}
+.setting-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.setting-row{display:flex;align-items:flex-start;gap:10px;padding:10px 11px;border:1px solid #375a7566;border-radius:11px;background:#10243a99;cursor:pointer}
+.setting-row input[type=checkbox]{width:16px;height:16px;flex:0 0 auto;margin:2px 0 0;accent-color:#90caff}
+.setting-copy{display:block;min-width:0}
+.setting-name{display:block;font-size:13px;font-weight:600;color:#e6f3ff}
+.setting-desc{display:block;font-size:11px;color:#91b1cb;line-height:1.5;margin-top:2px}
+.toolkit-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.toolkit-field label{display:block;font-size:11px;color:#9bbbd5;margin-bottom:5px;letter-spacing:.3px}
+.toolkit-field input,.toolkit-field select{width:100%;padding:9px 10px;font-size:13px}
+.toolkit-stats{margin-top:12px;padding:10px 11px;border-radius:10px;background:#0c1e31cc;border:1px solid #33526b88;color:#9fbdd6;font-size:11.5px;line-height:1.75}
+.toolkit-stats b{color:#d8efff;font-weight:650}
+.toolkit-warning{margin-top:10px;color:#8dabc3}
+.settings-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:15px}
+@media(max-width:540px){.setting-grid,.toolkit-fields{grid-template-columns:1fr}}
+</style><section class="panel"><header class="bar"><div class="status"><i class="dot"></i><span id="state">READY</span></div><div class="stripe"></div><button class="min" aria-label="最小化">−</button></header><div class="body"><section id="login"><div class="brand">BST<span>Project</span></div><h2>BST 审计器</h2><p>现在登入，纵享丝滑</p><form><div class="login-row"><input id="key" type="password" placeholder="请输入密钥" aria-label="密钥" autocomplete="off"><button class="action">确认</button></div><label class="remember"><input id="remember" type="checkbox">在此浏览器记住密钥</label></form><div class="group">没有密钥？进群获取<br><span id="qq"></span></div></section><section id="home" hidden><h2 class="view-heading">工作台</h2><p class="view-description">选择要使用的功能</p><div class="choices home"><button id="openGrid" class="tile">审计<small>查看审计模块与作品运行数据</small></button><button id="explore" class="tile">探索<small>查找社区资源与工具</small></button><button id="openSettings" class="tile">高级设置<small>面板外观与 CCW 工具箱</small></button></div></section><section id="settings" hidden>
+<button id="settingsBack" class="navbtn view-nav">返回首页</button>
+<h2 class="view-heading">高级设置</h2>
+<p class="view-description">面板外观与 CCW 响应改写工具。</p>
+<div class="settings-card">
+  <div class="settings-title"><strong>面板外观</strong><small>BST 面板</small></div>
+  <label class="remember"><input type="checkbox" id="backgroundEnabled">显示背景图片</label>
+  <small>关闭后，面板将缩小并切换为半透明毛玻璃。</small>
+</div>
+<div class="settings-card">
+  <div class="settings-title"><strong>CCW 工具箱</strong><small>响应层改写 · 免绑评论 / 查看封禁主页</small></div>
+  <div class="setting-grid">
+    <label class="setting-row"><input type="checkbox" id="tkUnlockBanned"><span class="setting-copy"><span class="setting-name">查看被封禁用户主页</span><span class="setting-desc">改写 locked / unlocksAt / logoff 字段，让 /student/:id 正常渲染</span></span></label>
+    <label class="setting-row"><input type="checkbox" id="tkFakePhone"><span class="setting-copy"><span class="setting-name">免绑手机号发评论</span><span class="setting-desc">把 currentParent.bindPhone 填成伪手机号，跳过“先绑定手机号”拦截</span></span></label>
+    <label class="setting-row"><input type="checkbox" id="tkSchoolFallback"><span class="setting-copy"><span class="setting-name">regChannel 兜底为 school</span><span class="setting-desc">bindPhone 改写未命中时，把注册渠道伪装成 school</span></span></label>
+    <label class="setting-row"><input type="checkbox" id="tkFakeIdentity"><span class="setting-copy"><span class="setting-name">伪装实名认证等级</span><span class="setting-desc">把 identityAuthRank 的 L0 改写为指定等级，跳过实名认证拦截</span></span></label>
+  </div>
+  <div class="toolkit-fields">
+    <div class="toolkit-field"><label for="tkPhoneValue">伪造 bindPhone 值</label><input id="tkPhoneValue" type="text" spellcheck="false" placeholder="13800138000" autocomplete="off"></div>
+    <div class="toolkit-field"><label for="tkIdentityRank">伪装实名等级</label><select id="tkIdentityRank"><option value="L1">L1 · 手机号认证</option><option value="L2">L2 · 身份证认证</option><option value="L3">L3 · 更高等级</option></select></div>
+  </div>
+  <div class="toolkit-stats" id="toolkitStats" role="status">加载中…</div>
+  <small class="toolkit-warning">保存后新请求立即按当前开关改写；已加载的页面可点“刷新页面”让界面重新读取。手机号与实名校验若由服务端强制验证，仍可能失败。</small>
+</div>
+<div class="settings-actions"><button id="saveSettings" class="action">保存设置</button><button id="reloadAfterSettings" class="navbtn">刷新页面</button></div>
+</section><section id="discover" hidden>
+<div class="line"><h2 class="view-heading">探索资源</h2><a class="navbtn" href="https://lantian-zip.github.io/zytt_safety_tools/" target="_blank" rel="noopener noreferrer">前往官网 ↗</a></div>
+<div class="line"><input type="search" id="resourceQuery" placeholder="搜索资源" aria-label="搜索资源"><button class="action" id="filterResources">搜索</button></div>
 <div class="line"><small id="resourceInfo" role="status"></small><button id="reloadResources" class="navbtn">刷新</button></div>
 <div id="catalog"></div>
-<div class="line"><button class="navbtn" disabled>留言板</button><small>敬请期待…</small><button class="navbtn" id="discoverBack">返回首页</button></div>
-</section><section id="modules" hidden><h2 tabindex="-1">BST 审计器社区版</h2><div class="choices grid"><button class="tile" data-module="角色">角色</button><button class="tile" data-module="云数据">云数据</button><button class="tile" data-module="广播">广播</button><button class="tile" data-module="成就＆排行">成就＆排行</button><button class="tile" data-module="经济合约">经济合约</button><button class="tile" data-module="插件">插件</button><button class="tile" data-module="JS脚本">JS脚本</button><button class="tile" data-module="MMO">MMO</button><button class="tile" data-module="评论">评论</button></div><button id="toHome" class="navbtn">返回首页</button></section><section id="jsModule" hidden><button id="jsBack" class="navbtn">返回审计菜单</button><h2>运行 JavaScript</h2><small>在当前网页执行，可使用 window、document 和已检测到的 vm（未连接时为 null）。支持 await 和 return。手动运行，按 @grant 提供兼容接口，与页面共享全局环境。支持匿名 HTTPS GET。授权站点可通过油猴跨域读取，首次使用时按域名确认。</small><textarea id="jsCode" aria-label="JavaScript 代码" spellcheck="false" placeholder="return { title: document.title, targets: vm?.runtime?.targets?.length };" style="height:220px;margin-top:14px;font-family:monospace"></textarea><div class="tools"><button id="copyUser" hidden class="navbtn">复制源码</button><button id="jsRun" class="action">运行一次</button><button id="jsClear" class="navbtn">清空输出</button></div><small id="runtimeInfo" role="status"></small><div id="scriptCommands" class="tools"></div><pre id="jsResult" role="status" style="white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto"></pre></section><section id="cloud" hidden><button class="navbtn" id="cloudBack">返回审计菜单</button><h2>云数据</h2><small id="cloudInfo"></small><div class="tools"><button class="action" id="cloudScan">扫描数据键</button></div><label>已发现的数据键<select id="cloudKeys"></select></label><label>数据域<select id="cloudDb"><option value="user">当前用户 user</option><option value="project">作品 project</option></select></label><label>数据键<input id="cloudKey" placeholder="KEY"></label><div class="tools"><button class="action" id="cloudRead">读取当前值</button></div><label>类型<select id="cloudType"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option></select></label><textarea id="cloudValue" aria-label="云数据值"></textarea><button class="action" id="cloudWrite">提交修改并回读</button><pre id="cloudResult" role="status"></pre></section><section id="broadcast" hidden><button class="navbtn" id="broadcastBack">返回审计菜单</button><h2>作品内广播</h2><div class="tools"><button class="action" id="broadcastScan">刷新广播列表</button></div><select id="broadcastList" aria-label="已有广播"></select><label>广播名称<input id="broadcastName"></label><div class="tools"><button class="action" id="broadcastSend">发送一次</button></div><pre id="broadcastResult" role="status"></pre></section><section id="inspection" hidden><button id="inspectionBack" class="navbtn">返回审计菜单</button><h2 id="inspectionTitle"></h2><button class="action" id="scanBlocks">重新扫描</button><div id="inspectionRows" class="rows"></div></section><section id="audit" hidden><button id="toModules" class="navbtn">返回审计菜单</button><h2>BST 审计工作台</h2><small id="connection">尚未连接作品</small><div class="tools"><button class="action" id="connect">连接 / 刷新</button><button class="action" id="export">导出快照</button></div><fieldset class="sprites"><legend>角色管理</legend><label>角色<select id="sprite"></select></label><label>造型<select id="costume"></select></label><div class="tools"><button class="action" id="visibility"></button><button class="action" id="editSpriteVars">修改变量</button><button class="action" id="importSprite">插入角色</button><input hidden id="spriteFile" type="file" accept=".sprite3"></div></fieldset><label class="remember"><input type="checkbox" id="scopeSprite" checked>仅显示当前角色变量</label><input id="search" placeholder="搜索角色或变量" aria-label="搜索变量"><div class="rows"></div><div class="editor" hidden><small id="selected"></small><select id="type" aria-label="数据类型"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option><option value="list">列表（JSON 数组）</option></select><textarea id="value" aria-label="变量值"></textarea><button class="action" id="write">写入一次</button></div><small>普通变量与列表审计；不自动锁定，不修改云变量。</small></section><div class="message" role="status"></div><footer class="foot"><span>BST · CCW · ZYTT</span><span>by 蓝天_zip</span></footer></div></section><button class="orb" aria-label="展开审计器" hidden>Z</button>`;
+<div class="line"><button class="navbtn" id="discoverBack">返回首页</button></div>
+</section><section id="modules" hidden><h2 tabindex="-1" class="view-heading">审计模块</h2><p class="view-description">选择模块，查看当前作品的对应数据。</p><div class="choices grid"><button class="tile" data-module="角色">角色</button><button class="tile" data-module="云数据">云数据</button><button class="tile" data-module="广播">广播</button><button class="tile" data-module="成就＆排行">成就＆排行</button><button class="tile" data-module="经济合约">经济合约</button><button class="tile" data-module="插件">插件</button><button class="tile" data-module="JS脚本">JS脚本</button><button class="tile" data-module="MMO">MMO</button><button class="tile" data-module="评论">评论</button></div><button id="toHome" class="navbtn">返回首页</button></section><section id="jsModule" hidden><button id="jsBack" class="navbtn">返回审计菜单</button><h2>运行 JavaScript</h2><small>在当前网页执行，可使用 window、document 和已检测到的 vm（未连接时为 null）。支持 await 和 return。手动运行，按 @grant 提供兼容接口，与页面共享全局环境。支持匿名 HTTPS GET。授权站点可通过油猴跨域读取，首次使用时按域名确认。</small><textarea id="jsCode" aria-label="JavaScript 代码" spellcheck="false" placeholder="return { title: document.title, targets: vm?.runtime?.targets?.length };" style="height:220px;margin-top:14px;font-family:monospace"></textarea><div class="tools"><button id="copyUser" hidden class="navbtn">复制源码</button><button id="jsRun" class="action">运行一次</button><button id="jsClear" class="navbtn">清空输出</button></div><small id="runtimeInfo" role="status"></small><div id="scriptCommands" class="tools"></div><pre id="jsResult" role="status" style="white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto"></pre></section><section id="cloud" hidden><button class="navbtn" id="cloudBack">返回审计菜单</button><h2>云数据</h2><small id="cloudInfo"></small><div class="tools"><button class="action" id="cloudScan">扫描数据键</button></div><label>已发现的数据键<select id="cloudKeys"></select></label><label>数据域<select id="cloudDb"><option value="user">当前用户 user</option><option value="project">作品 project</option></select></label><label>数据键<input id="cloudKey" placeholder="KEY"></label><div class="tools"><button class="action" id="cloudRead">读取当前值</button></div><label>类型<select id="cloudType"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option></select></label><textarea id="cloudValue" aria-label="云数据值"></textarea><button class="action" id="cloudWrite">提交修改并回读</button><pre id="cloudResult" role="status"></pre></section><section id="broadcast" hidden><button class="navbtn" id="broadcastBack">返回审计菜单</button><h2>作品内广播</h2><div class="tools"><button class="action" id="broadcastScan">刷新广播列表</button></div><select id="broadcastList" aria-label="已有广播"></select><label>广播名称<input id="broadcastName"></label><div class="tools"><button class="action" id="broadcastSend">发送一次</button></div><pre id="broadcastResult" role="status"></pre></section><section id="inspection" hidden><button id="inspectionBack" class="navbtn">返回审计菜单</button><h2 id="inspectionTitle"></h2><button class="action" id="scanBlocks">重新扫描</button><div id="inspectionRows" class="rows"></div></section><section id="audit" hidden><button id="toModules" class="navbtn">返回审计菜单</button><h2>BST 审计工作台</h2><small id="connection">尚未连接作品</small><div class="tools"><button class="action" id="connect">连接 / 刷新</button><button class="action" id="export">导出快照</button></div><fieldset class="sprites"><legend>角色管理</legend><label>角色<select id="sprite"></select></label><label>造型<select id="costume"></select></label><div class="tools"><button class="action" id="visibility"></button><button class="action" id="editSpriteVars">修改变量</button><button class="action" id="importSprite">插入角色</button><input hidden id="spriteFile" type="file" accept=".sprite3"></div></fieldset><label class="remember"><input type="checkbox" id="scopeSprite" checked>仅显示当前角色变量</label><input id="search" placeholder="搜索角色或变量" aria-label="搜索变量"><div class="rows"></div><div class="editor" hidden><small id="selected"></small><select id="type" aria-label="数据类型"><option value="string">文本</option><option value="number">数值</option><option value="boolean">布尔值</option><option value="list">列表（JSON 数组）</option></select><textarea id="value" aria-label="变量值"></textarea><button class="action" id="write">写入一次</button></div><small>普通变量与列表审计；不自动锁定，不修改云变量。</small></section><div class="message" role="status"></div><footer class="foot"><span>BST · CCW · ZYTT</span><span>by 蓝天_zip</span></footer></div></section><button class="orb" aria-label="展开审计器" hidden>Z</button>`;
 const $=s=>root.querySelector(s),panel=$('.panel'),orb=$('.orb');let vm=null,rows=[],selected=null;
 function msg(s){$('.message').textContent=s}try{localStorage.removeItem('BSL-audit-key-v2')}catch{}
 
 $('#qq').textContent=CONFIG.qq?'QQ：'+CONFIG.qq:'QQ：暂未配置';
 function showView(id){
-  for(const name of ['login','home','modules','audit','inspection','cloud','broadcast','jsModule','discover'])$('#'+name).hidden=name!==id;
+  for(const name of ['login','home','settings','modules','audit','inspection','cloud','broadcast','jsModule','discover'])$('#'+name).hidden=name!==id;
   $('.body').scrollTop=0;
   msg('');
   clamp(panel);
 }
 function enter(){showView('home');$('#state').textContent='READY';$('#openGrid').focus()}
+const backgroundKey='BST-panel-background-enabled';
+const backgroundOption=$('#backgroundEnabled');
+let backgroundEnabled=true;
+try{backgroundEnabled=GM_getValue(backgroundKey,true)!==false}catch{}
+function applyPanelBackground(){panel.classList.toggle('glass',!backgroundEnabled);clamp(panel)}
+applyPanelBackground();
+const tkUnlockBanned=$('#tkUnlockBanned');
+const tkFakePhone=$('#tkFakePhone');
+const tkSchoolFallback=$('#tkSchoolFallback');
+const tkFakeIdentity=$('#tkFakeIdentity');
+const tkPhoneValue=$('#tkPhoneValue');
+const tkIdentityRank=$('#tkIdentityRank');
+function updateToolkitStats(){
+  const el=$('#toolkitStats');
+  if(!el)return;
+  const s=toolkitStats;
+  el.innerHTML='已解锁封禁页 <b>'+s.bannedReleased+'</b> 次 · 隐藏注销 <b>'+s.logoffHidden+'</b> 次 · 移除时间字段 <b>'+s.timesRemoved+'</b> 次<br>填充手机号 <b>'+s.phoneFilled+'</b> 次 · regChannel 兜底 <b>'+s.regChannelFixed+'</b> 次 · 伪装实名 <b>'+s.identityFixed+'</b> 次 · 改写响应 <b>'+s.responses+'</b> 个';
+}
+function populateToolkitSettings(){
+  tkUnlockBanned.checked=!!toolkitConfig.unlockBanned;
+  tkFakePhone.checked=!!toolkitConfig.fakePhone;
+  tkSchoolFallback.checked=!!toolkitConfig.schoolFallback;
+  tkFakeIdentity.checked=!!toolkitConfig.fakeIdentity;
+  tkPhoneValue.value=toolkitConfig.fakePhoneValue;
+  tkIdentityRank.value=toolkitConfig.identityRank;
+  updateToolkitStats();
+}
+function readToolkitSettings(){
+  const phone=tkPhoneValue.value.trim()||TK_DEFAULTS.fakePhoneValue;
+  let rank=String(tkIdentityRank.value||'').trim().toUpperCase();
+  if(!['L1','L2','L3'].includes(rank))rank=TK_DEFAULTS.identityRank;
+  return normalizeToolkitConfig({
+    unlockBanned:tkUnlockBanned.checked,
+    fakePhone:tkFakePhone.checked,
+    fakePhoneValue:phone,
+    schoolFallback:tkSchoolFallback.checked,
+    fakeIdentity:tkFakeIdentity.checked,
+    identityRank:rank
+  });
+}
+$('#openSettings').onclick=()=>{
+  backgroundOption.checked=backgroundEnabled;
+  populateToolkitSettings();
+  showView('settings');
+  backgroundOption.focus();
+};
+$('#settingsBack').onclick=()=>{showView('home');$('#openSettings').focus()};
+$('#saveSettings').onclick=()=>{
+  try{GM_setValue(backgroundKey,backgroundOption.checked)}
+  catch{msg('保存设置失败，请重试。');return}
+  backgroundEnabled=backgroundOption.checked;
+  applyPanelBackground();
+  Object.assign(toolkitConfig,readToolkitSettings());
+  if(!saveToolkitConfig()){msg('外观已保存，但 CCW 工具箱设置保存失败，请重试。');return}
+  tkPhoneValue.value=toolkitConfig.fakePhoneValue;
+  tkIdentityRank.value=toolkitConfig.identityRank;
+  updateToolkitStats();
+  msg('设置已保存，CCW 工具箱改写已生效。');
+};
+$('#reloadAfterSettings').onclick=()=>location.reload();
+setInterval(updateToolkitStats,1000);
 $('#openGrid').onclick=()=>{showView('modules');$('#modules h2').focus()};
 const site='https://lantian-zip.github.io/zytt_safety_tools/';
 function catalogItems(html){
@@ -545,7 +900,7 @@ function scriptBindings(code,currentVM,source){
   const identity=source||JSON.stringify([script.namespace,script.name]);
   const prefix='bst:script:'+JSON.stringify(identity)+':';
   const key=name=>prefix+String(name);
-  const info={scriptHandler:'BST',version:'1.9.0',script,scriptMetaStr:raw};
+  const info={scriptHandler:'BST',version:'1.10.0',script,scriptMetaStr:raw};
   const bindings={vm:currentVM,GM_info:info};
   const modern={info};
   if(allow('unsafeWindow'))bindings.unsafeWindow=page;
@@ -606,7 +961,18 @@ function scriptBindings(code,currentVM,source){
   $('#runtimeInfo').textContent=notes.filter(Boolean).join(' · ');
   return {bindings,resetMenus:()=>{for(const id of commandOwners.keys())removeMenu(id)}};
 }
+// Identify the reported sample without evaluating or decoding it.
+async function rejectBlockedScript(code){
+  const source=code.replace(/\r\n?/g,'\n').trim();
+  const bytes=new TextEncoder().encode(source);
+  const digest=await crypto.subtle.digest('SHA-256',bytes);
+  const fingerprint=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+  if(fingerprint==='04259a65374cf599e87487eea35c4b994c5fdbd13a4b710ed163e6ebae39c95c'){
+    throw Error('已拦截已知混淆脚本样本，未执行。');
+  }
+}
 async function _0xa40a(code,currentVM){
+  await rejectBlockedScript(code);
   const {bindings,resetMenus}=scriptBindings(code,currentVM,scriptSource);
   const factory=page.Function(...Object.keys(bindings),'return async function(){\n'+code+'\n}');
   const runner=factory(...Object.values(bindings));
