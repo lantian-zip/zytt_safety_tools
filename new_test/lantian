@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>蓝天的编辑器 · Scratch 变量工具箱</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#172942;font:15px/1.6 "Microsoft YaHei",sans-serif}
+header,nav,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{background:#142944;padding:20px 4%;color:white}header b{font-size:21px}header span{color:#b9cfe7}main{width:min(1440px,94%);margin:30px auto}nav{margin-bottom:20px}button,input,select{font:inherit;color:inherit;border:1px solid #d4deea;background:white;padding:9px 12px;border-radius:9px;min-width:0;max-width:100%}button{cursor:pointer;font-weight:600}button:hover{border-color:#3172ed;filter:brightness(.97)}.primary{background:#2762db;color:white;border-color:transparent}.push{margin-left:auto}
+.layout{display:grid;grid-template-columns:1fr 1.45fr 1fr;gap:16px}section{background:white;border:1px solid #dee5ef;border-radius:18px;padding:20px;min-width:0}h2{font-size:18px;margin:0 0 16px}h2 i{font:700 13px monospace;color:#2865df;background:#edf3ff;padding:6px;border-radius:6px;margin-right:9px}small,footer{color:#62738c}#pool,#results,#rules{max-height:62vh;overflow:auto;overflow-wrap:anywhere}.var{display:block;text-align:left;width:100%;margin:10px 0;padding:12px}.var strong{float:right;color:#2865df}.var small{display:block;font-weight:400}#search,#name{width:100%}
+#board{background:radial-gradient(#dce2ef 1px,transparent 1px) 0 0/16px 16px,#fafbfe}.block{margin:15px 0;background:#e6efff;border:1px solid #bed5ff;border-left:5px solid #3477ed;border-radius:12px;padding:14px}.block .line{margin-top:10px;gap:6px}.block input{width:100px;flex:1}.block select{flex:2}.block button{padding:3px 9px}.res{border-bottom:1px solid #e0e6ef;padding:14px 0}.warn{color:#ba4b14}.ok{color:#087b63}footer{margin-top:18px}#notice{overflow-wrap:anywhere}#results{white-space:pre-wrap}@media(max-width:980px){.layout{grid-template-columns:1fr}#pool{max-height:320px}}
+.var{border-left:5px solid #ff952b;cursor:grab}.block{background:#fff1df;border-color:#ffa243;position:relative;margin:12px 2px;border-radius:8px}.block:after{content:"";position:absolute;bottom:-9px;left:25px;width:34px;height:9px;background:#ffa243;border-radius:0 0 7px 7px}.block input,.block select{border-radius:24px}.block .line:first-child{cursor:grab}.sim{margin:14px 0;white-space:normal}.sim input{width:100%}
+#board #name{color:#172942}#board,#rules{background-color:#1d2028;color:#e4ebff}#board{background-image:radial-gradient(#343946 1px,transparent 1px);background-size:22px 22px}#rules{background:transparent;min-height:42vh;padding:12px 0}#rules:empty:before{color:#adb9ce!important}
+.piece{display:inline-flex;vertical-align:middle;align-items:center;width:max-content;gap:7px;white-space:nowrap;font:bold 15px/1.3 "Microsoft YaHei",sans-serif;padding:6px 10px;color:white;background:var(--fill,#74ba56);border:1px solid #0003;border-radius:99px;box-shadow:inset 0 1px #ffffff35,0 2px 0 #0002;cursor:grab}
+.piece input,.piece select{color:#364356;background:white;padding:5px 9px;text-align:center;border-radius:40px;border:1px solid #0003;font:15px/1.3 sans-serif}
+.piece select{background:#0001;border-radius:6px;color:white;font-size:13px}.piece option{color:#18283e}.piece em{font:800 17px/28px Arial;background:#ffce6d;border:2px solid #172839;width:32px;text-align:center;color:#182838;border-radius:50%}
+.piece.action{border-radius:9px}.piece.loop{display:inline-block;border-radius:10px;padding:8px 0 14px 14px}.cavity{min-height:58px;min-width:270px;background:#1d2028;padding:8px;border-radius:7px 0 0 7px;margin-top:8px}.cavity:empty:before{content:"拖入循环体";color:#b6c3db;font-weight:400}
+.socket{display:inline-flex;align-items:center;border-radius:60px}.aim{outline:3px solid #fff479!important;outline-offset:3px}.stackrow{display:flex;gap:8px;align-items:center;width:max-content;padding:7px 4px}.remove{border:none;background:#ffffff15;color:#cedaf4;padding:4px 8px}.socket .remove{color:white;padding:2px 5px}#pool .piece{pointer-events:none}#pool .sample{width:max-content;cursor:grab;margin:16px 0}#pool{overflow:auto}#pool .sample:hover{filter:brightness(.95)}
+#rules{height:62vh;overflow:auto;padding:0;cursor:grab;background:#1c2026 radial-gradient(#343947 1px,transparent 1px) 0 0/24px 24px;scrollbar-color:#505a70 #191c22}
+#canvas{position:relative;width:3000px;height:2200px;transform-origin:0 0}
+#canvas>.stackrow{position:absolute;cursor:default}
+#canvas>.stackrow:focus-within,#canvas>.stackrow:hover{z-index:3}
+#canvas>.stackrow>.remove{opacity:.45}#canvas>.stackrow:hover>.remove{opacity:1}
+.piece.message{background:#81c9ec;border:0;border-radius:5px;padding:12px 10px 19px;clip-path:polygon(0 0,15px 0,23px 7px,43px 7px,51px 0,100% 0,100% calc(100% - 7px),51px calc(100% - 7px),43px 100%,23px 100%,15px calc(100% - 7px),0 calc(100% - 7px))}
+.message>em{margin-right:9px}.message>em:after{content:"";position:absolute;height:34px;border-right:1px solid #294c5c33;margin-left:18px}
+#pool .sample:has(.message){zoom:.76}
+#workspaceBar{display:flex;align-items:center;gap:7px;margin:12px 0;font-size:13px}
+#workspaceBar button{background:#30394a;color:white;border:0;padding:5px 10px}
+</style>
+<header><b>☁　蓝天的编辑器</b><span>Scratch 3  /  变量工具箱</span><button class="push" id="demo">载入示例</button><button id="open" class="primary">打开作品</button><input hidden type="file" accept=".sb3,.json" id="file"></header>
+<main><nav><b id="notice" role="status">打开 .sb3 或 project.json（最大 600 MB），也可以将文件拖到这里</b><button class="push" id="run" style="color:green">▶ 运行预览</button><button id="export" class="primary">↓ 导出油猴脚本</button></nav>
+<div class="layout">
+<section id="cats"></section><section><h2 id="category">变量</h2><input id="search" placeholder="搜索角色、变量或列表"><div id="pool"></div></section>
+<section id="board"><h2>编辑区　<small id="summary"></small></h2><input id="name" value="作品变量检查器" maxlength="48"><div id="rules"></div></section>
+</div><footer>拖动积木自由摆放，拖入白色输入槽可嵌套。变量仅修改副本，下载的 JSON 不含素材。MMO 需要作品主动接入。</footer></main>
+<dialog id="preview"><button id="close" style="float:right">关闭</button><h2>运行预览</h2><div id="results"></div></dialog>
+<style>.layout{grid-template-columns:106px minmax(280px,360px) 1fr;min-height:68vh}#cats{padding:10px}#cats button{display:grid;justify-items:center;gap:7px;width:100%;border:0;margin:6px 0}#cats button:before{content:"";width:22px;height:22px;background:var(--color);border-radius:50%}#cats button[aria-pressed=true]{background:#e4edff}#rules:empty:before{content:"从左侧拖入积木，或点击积木添加";display:block;text-align:center;padding:100px 0;color:#657995}dialog{border:none;border-radius:20px;width:min(600px,92vw);padding:24px}dialog::backdrop{background:#0f203c99;backdrop-filter:blur(5px)}@media(max-width:800px){.layout{grid-template-columns:1fr}#cats{display:flex}}</style>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+async function readProject(file){
+ const limit=600*1024*1024;
+ if(file.size>limit)throw Error('文件超过 600 MB');
+ const read=async(start,length)=>new Uint8Array(await file.slice(start,start+length).arrayBuffer());
+ let data=await read(0,4),v=new DataView(data.buffer),raw=null;
+ const u=i=>v.getUint16(i,true),d=i=>v.getUint32(i,true),decode=b=>new TextDecoder().decode(b);
+ if(data.length>=4&&d(0)===0x04034b50){
+   data=await read(Math.max(0,file.size-65557),65557);v=new DataView(data.buffer);
+   let end=data.length-22;
+   while(end>=Math.max(0,data.length-65557)&&d(end)!==0x06054b50)end--;
+   if(end<0||d(end)!==0x06054b50)throw Error('压缩包损坏');
+   const count=u(end+10),offset=d(end+16),length=d(end+12);
+   if(offset+length>file.size)throw Error('目录损坏');
+   data=await read(offset,length);v=new DataView(data.buffer);
+   let pos=0;
+   for(let i=0;i<count;i++){
+     if(d(pos)!==0x02014b50)throw Error('目录损坏');
+     const n=u(pos+28);
+     if(decode(data.subarray(pos+46,pos+46+n))==='project.json'){
+       const local=d(pos+42),method=u(pos+10),header=new DataView((await read(local,30)).buffer);
+       const start=local+30+header.getUint16(26,true)+header.getUint16(28,true);
+       if(header.getUint32(0,true)!==0x04034b50||u(pos+8)&1||d(pos+24)>limit)throw Error('不支持加密或解压后 project.json 超过 600 MB 的工程');
+       const body=file.slice(start,start+d(pos+20));
+       if(method===8){
+         const reader=body.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+         const out=new Uint8Array(d(pos+24));let size=0;
+         while(true){const {done,value}=await reader.read();if(done)break;if(size+value.length>out.length){await reader.cancel();throw Error('解压尺寸异常')}out.set(value,size);size+=value.length}
+         raw=out;
+       }else if(method===0)raw=new Uint8Array(await body.arrayBuffer());
+       else throw Error('不支持的压缩方式');
+       break;
+     }
+     pos+=46+n+u(pos+30)+u(pos+32);
+   }
+ }else raw=await read(0,file.size);
+ if(!raw||raw.length>limit)throw Error('缺少 project.json 或超过 600 MB');
+ const p=JSON.parse(decode(raw));if(!Array.isArray(p.targets))throw Error('请使用 Scratch 3 作品');
+ const rows=[];
+ for(const t of p.targets)for(const kind of ['variables','lists']){
+   for(const [id,[name,value,cloud]] of Object.entries(t[kind]||{})){
+     if(typeof name!=='string'||(kind==='lists'?!Array.isArray(value):!['string','number','boolean'].includes(typeof value)))throw Error('变量格式错误');
+     rows.push({owner:t.isStage?'舞台':String(t.name),stage:!!t.isStage,id,name,kind,value,cloud:!!cloud});
+   }
+ }
+ Object.defineProperty(rows,'project',{value:p});
+ return rows;
+}
+function lookup(rows,r){
+ const match=rows.filter(x=>x.stage===r.stage&&x.owner===r.owner&&x.kind===r.kind&&x.name===r.name);
+ return match.find(x=>x.id===r.id)||(match.length===1?match[0]:null)
+}
+function check(rows,r){
+ const row=lookup(rows,r);
+ if(!row)return ['缺失','没有唯一匹配的变量'];
+ const list=r.kind==='lists',value=list?row.value.length:row.value,a=String(value),b=r.target;
+ const detail=(list?'列表长度：':'当前值：')+a.slice(0,150);
+ if(r.op==='展示')return ['查看',detail];
+ if(['大于','小于'].includes(r.op)&&(!a.trim()||!b.trim()||!Number.isFinite(+a)||!Number.isFinite(+b)))return ['无效','比较需要两个数字'];
+ const hit=r.op==='大于'?+a>+b:r.op==='小于'?+a<+b:r.op==='等于'?a===b:r.op==='不等于'?a!==b:list?row.value.some(x=>String(x)===b):a.includes(b);
+ return [hit?'命中':'未命中',detail];
+}
+function change(row,text,op){
+ if(row.cloud)throw Error('云变量仅供查看');
+ let value=text;
+ if(row.kind==='lists'){
+   value=JSON.parse(text);
+   if(!Array.isArray(value)||value.some(x=>!['string','number','boolean'].includes(typeof x)||typeof x==='number'&&!Number.isFinite(x)))throw Error('请输入简单 JSON 数组');
+ }else if(typeof row.value==='number'||op==='增加'){
+   if(!text.trim()||!Number.isFinite(+text)||op==='增加'&&typeof row.value!=='number')throw Error('需要数字');
+   value=op==='增加'?row.value+(+text):+text;
+   if(!Number.isFinite(value))throw Error('超出数字范围');
+ }else if(typeof row.value==='boolean'){
+   if(!['true','false'].includes(text))throw Error('请输入 true 或 false');value=text==='true';
+ }
+ row.value=value
+}
+function compose(r,data=[],names=null){
+ if(typeof r!=='object')return String(r??'');
+ if(!r.type){
+   const row=lookup(data,r);if(!row)throw Error('找不到变量：'+r.name);
+   return Array.isArray(row.value)?JSON.stringify(row.value):String(row.value)
+ }
+ if(r.type==='MMO 玩家列表'){
+   if(!names)throw Error('尚未读取玩家列表');
+   return r.format==='JSON'?JSON.stringify(names):r.format==='人数'?String(names.length):names.join('、')
+ }
+ const x=compose(r.left,data,names),y=compose(r.right,data,names);
+ if(!['加法','减法','乘法','除法'].includes(r.type))return x+y;
+ const a=+x,b=+y;
+ if(!Number.isFinite(a)||!Number.isFinite(b)||!x.trim()||!y.trim())throw Error('请输入数字');
+ if(r.type==='除法'&&!b)throw Error('除数不能为零');
+ return String(({加法:a+b,减法:a-b,乘法:a*b,除法:a/b})[r.type])
+}
+function repeat(block,data,names){
+ let budget=2000,last='',count=0;
+ const val=x=>compose(x,data,names);
+ function step(r){
+   if(--budget<0)throw Error('超过 2000 步执行上限');
+   if(r.type==='重复执行'){
+     const n=Number(val(r.times));if(!Number.isInteger(n)||n<0||n>1000)throw Error('循环次数应为 0 到 1000 的整数');
+     for(let i=0;i<n;i++)for(const child of r.body)step(child);
+     return
+   }
+   if(r.type==='MMO 房间广播')throw Error('房间消息仅支持手动确认发送');
+   if(!r.type&&r.edit){const row=lookup(data,r);if(!row)throw Error('变量不存在');change(row,val(r.amount),r.edit)}
+   last=val(r);count++;
+ }
+ step(block);return '执行 '+count+' 步 · 最后结果：'+last.slice(0,200)
+}
+function runTool(source,rules,host,room){
+ const data=source.map(x=>({...x})),save=el('button','下载 JSON 副本'),cards=el('div'),log=el('div');
+ host.replaceChildren(save,log,cards);save.hidden=!source.project;
+ save.onclick=()=>{
+   const project=structuredClone(source.project);let i=0;
+   for(const t of project.targets)for(const k of ['variables','lists'])for(const item of Object.values(t[k]||{}))item[1]=data[i++].value;
+   const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(project)],{type:'application/json'}));a.download='project.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+ };
+ let names=null;
+ const val=r=>compose(r,data,names);
+ if(room){
+   const refresh=el('button','读取玩家列表');host.insertBefore(refresh,log);
+   refresh.onclick=async()=>{try{const result=await room.listPlayers();if(!Array.isArray(result)||result.some(n=>typeof n!=='string'))throw Error('列表格式错误');names=result;render();log.textContent='已读取 '+names.length+' 人'}catch(e){log.textContent=e.message}}
+ }
+ function render(){
+   cards.replaceChildren();
+   for(const r of rules){
+     const row=r.type?null:lookup(data,r),card=el('div','','sim');
+     card.style.cssText='margin:12px 0;padding:10px;background:#eef4ff;color:#172942;border-radius:10px;white-space:normal';
+     if(r.type){
+       card.append(el('b',r.type),el('br'));
+       if(r.type==='重复执行'){
+         const go=el('button','▶ 执行循环');card.append(go);
+         go.onclick=()=>{try{log.textContent=repeat(r,data,names)}catch(e){log.textContent=e.message}render()}
+       }else if(r.type.startsWith('MMO')){
+         const list=r.type==='MMO 玩家列表',btn=el('button',list?'刷新玩家列表':'发送到当前房间'),status=el('div');
+         if(!list){
+           try{card.append(el('div','消息类型：'+val(r.channel)),el('div','附带内容：'+val(r.message)))}
+           catch(e){card.append(el('div',e.message))}
+         }
+         card.append(btn,status);btn.disabled=!room;
+         status.textContent=room?'请手动运行':'未连接 · 需要在已接入的作品内运行导出脚本';
+         btn.onclick=async()=>{
+           btn.disabled=true;
+           try{
+             if(list){
+               const result=await room.listPlayers();
+               if(!Array.isArray(result)||result.some(n=>typeof n!=='string'))throw Error('需要玩家显示名数组');
+               names=result;status.textContent=val(r)
+             }else{
+               const key=val(r.channel).trim(),msg=val(r.message);
+               if(!key||key.includes('syscmd:')||!msg)throw Error('请检查广播名和内容');
+               if(!confirm('向当前房间广播「'+key+'」：'+msg+'？'))return;
+               await room.broadcast(key,msg);status.textContent='已提交给作品'
+             }
+           }catch(e){status.textContent='调用失败：'+e.message}finally{btn.disabled=false}
+         }
+       }else {try{card.append(el('div',val(r)))}catch(e){card.append(el('div',e.message))}}
+       cards.append(card);continue
+     }
+     card.append(el('b',r.owner+' / '+r.name),el('div',check(data,r).join(' · ')));
+     if(row&&!row.cloud&&r.edit){
+       const input=el('input'),apply=el('button',r.edit),err=el('div');
+       input.style.maxWidth='100%';try{input.value=val(r.amount)}catch(e){err.textContent=e.message}
+       apply.onclick=()=>{try{change(row,input.value,r.edit);render()}catch(e){err.textContent=e.message}};
+       card.append(input,apply,err)
+     }
+     cards.append(card)
+   }
+ }
+ render();return render
+}
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text||'';e.className=cls||'';return e}
+let rows=[],rules=[],version=0;
+async function load(file){
+ if(!file)return;const seq=++version;
+ try{const next=await readProject(file);if(seq!==version)return;rows=next;category='变量';$('notice').textContent=file.name+' · '+rows.length+' 项';$('search').value='';pool();board()}
+ catch(e){if(seq===version)$('notice').textContent='打开失败，原数据未变：'+e.message}
+}
+const modules={'变量':[],'运算':['连接字符','加法','减法','乘法','除法'],'控制':['重复执行'],'MMO':['MMO 房间广播','MMO 玩家列表']};
+let category='MMO',drag=null;
+function variable(i){
+ const {owner,stage,name,id,kind,cloud,value}=rows[i];
+ return {owner,stage,name,id,kind,op:'展示',target:'',edit:cloud?'':'设为',amount:Array.isArray(value)?JSON.stringify(value):String(value)}
+}
+function add(i){rules.push(variable(i));board()}
+function fresh(type){
+ if(type==='MMO 房间广播')return {type,channel:'message',message:'hello'};
+ if(type==='重复执行')return {type,times:'3',body:[]};
+ const numeric=modules.运算.includes(type)&&type!=='连接字符';
+ return {type,left:numeric?'1':'苹果',right:numeric?'2':'香蕉',channel:'通知',format:'默认'}
+}
+function reporter(r){return !r.type||modules.运算.includes(r.type)||r.type==='MMO 玩家列表'}
+function draggable(b,r,detach){
+ b.draggable=true;
+ b.ondragstart=e=>{
+   const rect=b.getBoundingClientRect(),scale=detach?zoom:rect.width/b.offsetWidth;
+   e.stopPropagation();drag={r,detach,node:b,dx:(e.clientX-rect.left)/scale,dy:(e.clientY-rect.top)/scale};e.dataTransfer.setData('text/plain',r.type||r.name)
+ };
+ b.ondragend=()=>{drag=null;document.querySelectorAll('.aim').forEach(x=>x.classList.remove('aim'))}
+}
+function zone(b,accept,put){
+ const ok=()=>drag&&!drag.node.contains(b)&&accept(drag.r);
+ b.ondragover=e=>{if(!ok())return;e.preventDefault();e.stopPropagation();b.classList.add('aim')};
+ b.ondragleave=()=>b.classList.remove('aim');
+ b.ondrop=e=>{
+   if(!ok())return;e.preventDefault();e.stopPropagation();b.classList.remove('aim');
+   const {r,detach,dx,dy}=drag;drag=null;if(detach)detach();put(detach?r:structuredClone(r),e,dx,dy);board()
+ }
+}
+function piece(r,detach,sample=false,inside=false){
+ const t=r.type,b=el('div','','piece');
+ const color=!t?'#f39529':t.startsWith('MMO')?'#81c9ec':t==='重复执行'?'#ec9829':'#69b44d';
+ b.style.setProperty('--fill',color);
+ if(!sample)draggable(b,r,detach);
+ function menu(key,choices){
+   const m=el('select');for(const [value,label] of choices)m.add(new Option(label,value));
+   m.value=r[key];m.onchange=()=>{r[key]=m.value;if(key==='edit'&&m.value==='增加')r.amount='1';board()};return m
+ }
+ function slot(key,nestable=true){
+   const w=el('span','','socket');
+   if(typeof r[key]==='object'){
+     const pull=()=>{r[key]=''};
+     const x=el('button','×','remove');x.title='移除内层积木';x.onclick=()=>{pull();board()};
+     w.append(piece(r[key],pull,false,true),x)
+   }else{
+     const input=el('input');input.value=r[key];input.ariaLabel=key;input.tabIndex=sample?-1:0;
+     const resize=()=>input.style.width=Math.min(190,Math.max(49,[...input.value].reduce((n,c)=>n+(c.charCodeAt(0)<128?9:15),24)))+'px';
+     resize();input.oninput=()=>{r[key]=input.value;resize()};w.append(input);
+     if(nestable&&!sample)zone(w,reporter,x=>r[key]=x)
+   }
+   return w
+ }
+ if(!t){
+   b.append(r.name);b.title=r.owner+' / '+r.name;
+   if(!sample&&!inside){
+     const row=lookup(rows,r),choices=[['','只读']];
+     if(row&&!row.cloud){choices.push(['设为','设为']);if(typeof row.value==='number')choices.push(['增加','增加'])}
+     if(!choices.some(([v])=>v===r.edit))r.edit='';
+     b.classList.add('action');b.append(menu('edit',choices));if(r.edit)b.append(slot('amount'));
+     b.append(menu('op',['展示','大于','小于','等于','不等于','包含'].map(v=>[v,v])));
+     if(r.op!=='展示')b.append(slot('target',false))
+   }
+ }else if(t==='MMO 玩家列表'){
+   b.append(el('em','M'),'当前在线的玩家列表，格式',menu('format',['默认','JSON','人数'].map(v=>[v,v])))
+ }else if(t==='重复执行'){
+   b.classList.add('loop');b.append('重复执行 ',slot('times'),' 次 ↻');
+   const body=el('div','','cavity');if(!sample)stack(r.body,body);b.append(body)
+ }else if(modules.运算.includes(t)){
+   if(t==='连接字符')b.append('连接',slot('left'),'和',slot('right'));
+   else b.append(slot('left'),({加法:'＋',减法:'−',乘法:'×',除法:'÷'})[t],slot('right'))
+ }else{
+   b.classList.add('action','message');b.append(el('em','M'),'广播消息类型',slot('channel'),'并附带内容',slot('message'))
+ }
+ return b
+}
+function stack(items,host){
+ const root=host===canvas,accepts=r=>root||r.type!=='MMO 房间广播';
+ zone(host,accepts,(r,e,dx,dy)=>{
+   if(root){
+     const rect=canvas.getBoundingClientRect();
+     r.x=Math.max(0,Math.round((e.clientX-rect.left)/zoom-dx-4));
+     r.y=Math.max(0,Math.round((e.clientY-rect.top)/zoom-dy-7))
+   }
+   items.push(r)
+ });
+ let bottom=16;
+ for(const item of items){
+   const line=el('div','','stackrow'),remove=()=>items.splice(items.indexOf(item),1);
+   const x=el('button','×','remove');x.title='删除积木';x.onclick=()=>{remove();board()};
+   line.append(piece(item,remove),x);host.append(line);
+   if(root){
+     item.x??=20;item.y??=bottom;
+     line.style.left=item.x+'px';line.style.top=item.y+'px';
+     bottom=Math.max(bottom,item.y+line.offsetHeight+6)
+   }else zone(line,r=>accepts(r)&&r!==item&&!drag.node.contains(line.firstChild),r=>items.splice(items.indexOf(item),0,r))
+ }
+}
+const area=$('rules'),canvas=el('div'),bar=el('div'),percent=el('span','100%');
+canvas.id='canvas';bar.id='workspaceBar';area.before(bar);area.append(canvas);
+let zoom=1,pan=null;
+function scaleTo(n){
+ const old=zoom;zoom=Math.max(.5,Math.min(1.5,Math.round(n*10)/10));
+ canvas.style.zoom=zoom;percent.textContent=Math.round(zoom*100)+'%';
+ area.scrollLeft*=zoom/old;area.scrollTop*=zoom/old
+}
+function tool(title,fn){const b=el('button',title);b.onclick=fn;bar.append(b)}
+tool('−',()=>scaleTo(zoom-.1));bar.append(percent);tool('＋',()=>scaleTo(zoom+.1));
+tool('归位',()=>{scaleTo(1);area.scrollTo(0,0)});
+tool('整理积木',()=>{for(const r of rules){delete r.x;delete r.y}board();area.scrollTo(0,0)});
+bar.append('拖动空白处平移');
+area.onpointerdown=e=>{
+ if(e.target!==canvas||e.button!==0)return;
+ pan=[e.clientX+area.scrollLeft,e.clientY+area.scrollTop];area.setPointerCapture(e.pointerId);e.preventDefault()
+};
+area.onpointermove=e=>{if(pan)area.scrollTo(pan[0]-e.clientX,pan[1]-e.clientY)};
+area.onlostpointercapture=()=>pan=null;
+function board(){
+ canvas.classList.remove('aim');
+ canvas.replaceChildren();stack(rules,canvas);
+ $('summary').textContent=rules.length+' 组 · 拖入白色输入槽可嵌套'
+}
+function pool(){
+ const p=$('pool'),q=$('search').value.toLowerCase();p.replaceChildren();
+ $('category').textContent=category;$('search').hidden=category!=='变量';
+ for(const b of $('cats').children)b.setAttribute('aria-pressed',String(b.textContent===category));
+ function sample(r){
+   const b=el('div','','sample');b.append(piece(r,null,true));draggable(b,r,null);
+   b.onclick=()=>{rules.push(structuredClone(r));board();canvas.lastChild.scrollIntoView({block:'nearest',inline:'nearest'})};p.append(b)
+ }
+ if(category==='变量'){
+   rows.forEach((x,i)=>{if((x.owner+x.name).toLowerCase().includes(q)){p.append(el('small',x.owner+' · '+String(x.value).slice(0,40)));sample(variable(i))}});
+   if(!p.childNodes.length)p.append(el('small','打开作品或载入示例以添加变量。'))
+ }else for(const type of modules[category])sample(fresh(type));
+ p.append(el('small',category==='MMO'?'需作品接入。房间广播仅可手动发送。':'点击添加，或拖到右侧输入槽、循环体中。'))
+}
+Object.keys(modules).forEach((key,i)=>{
+ const b=el('button',key);b.style.setProperty('--color',['#f6972c','#69b44d','#ec9829','#60b8e8'][i]);
+ b.onclick=()=>{category=key;pool()};$('cats').append(b)
+});
+$('run').onclick=()=>{runTool(rows,rules,$('results'),null);$('preview').showModal()};
+$('close').onclick=()=>$('preview').close();
+function install(title,rules){
+ const root=document.createElement('div');root.style.cssText='position:fixed;right:14px;bottom:16px;z-index:2147483647';document.body.append(root);
+ const ui=root.attachShadow({mode:'closed'}),make=t=>document.createElement(t),btn=make('button'),panel=make('div'),file=make('input'),out=make('pre');
+ btn.textContent=title;btn.style.cssText='background:#215cce;color:white;border:none;border-radius:12px;padding:12px;cursor:pointer';
+ panel.hidden=true;panel.style.cssText='background:white;color:#142944;padding:16px;box-shadow:0 8px 36px #0003;width:min(360px,80vw);font:15px sans-serif';
+ file.type='file';file.accept='.sb3,.json';out.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto';
+ panel.append('蓝天的编辑器 · 本地作品检查（最大 600 MB）',make('br'),file,out);ui.append(panel,btn);btn.onclick=()=>panel.hidden=!panel.hidden;
+ let source=[];
+ function start(){const api=window.BlueSkyRoomV1;runTool(source,rules,out,api&&typeof api.listPlayers==='function'&&typeof api.broadcast==='function'?api:null)}
+ btn.onclick=()=>{panel.hidden=!panel.hidden;if(!panel.hidden)start()};
+ file.onchange=async()=>{if(!file.files.length)return;file.disabled=true;try{source=await readProject(file.files[0]);start()}catch(e){out.textContent='打开失败：'+e.message}finally{file.disabled=false;file.value=''}}
+}
+function script(title,rules){
+ return ['// ==UserScript==','// @name '+title,'// @namespace https://scratch.mit.edu/blue-sky-editor/','// @version 1.1.0','// @author 蓝天的编辑器','// @match https://scratch.mit.edu/*','// @match https://*.ccw.site/*','// @match https://ccw.site/*','// @grant none','// @noframes','// @run-at document-idle','// ==/UserScript==',";(()=>{'use strict';",...[readProject,lookup,check,change,el,compose,repeat,runTool,install].map(f=>f.toString()),'install('+JSON.stringify(title)+','+JSON.stringify(rules)+');})();'].join('\n')
+}
+$('export').onclick=()=>{
+ if(!rules.length)return alert('请先添加一条规则');
+ const title=$('name').value.replace(/[^\p{L}\p{N} _-]/gu,'').trim()||'作品变量检查器';
+ const a=el('a');a.href=URL.createObjectURL(new Blob([script(title,rules)],{type:'text/javascript;charset=utf-8'}));a.download=title+'.user.js';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+};
+$('open').onclick=()=>$('file').click();$('file').onchange=e=>{load(e.target.files[0]);e.target.value=''};
+$('search').oninput=pool;
+document.ondragover=e=>e.preventDefault();document.ondrop=e=>{e.preventDefault();if(e.dataTransfer.files.length)load(e.dataTransfer.files[0])};
+$('demo').onclick=async()=>{
+ const fresh=!rules.length;
+ await load(new File([JSON.stringify({targets:[{name:'Stage',isStage:true,variables:{level:['关卡',2]}},{name:'玩家',variables:{score:['分数',42],hp:['生命值',3]},lists:{items:['背包',['钥匙','地图']]}}]})],'迷宫挑战.json'));
+ if(fresh&&rows[1]?.id==='score'){add(1);rules[0].op='大于';rules[0].target='40';board()}
+};
+pool();board();
+</script></html>
